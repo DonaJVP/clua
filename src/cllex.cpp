@@ -386,6 +386,7 @@ static std::vector<std::string> KEYWORDS = {
 	"cvt2d", // Convert To Double
 	"cvt2i", // Convert To Integer
 	"nop",
+	"_CLUA@CTFUNCSEARCH", // flag
 };
 
 _Lua_Lex_Keys getKey(const std::string parameter) {
@@ -487,15 +488,16 @@ std::string *getDebugLineNmakeNewOne(std::vector<std::string> data, uint64_t pos
 
 bool shouldntSaveKey(_Lua_Lex_Keys k) {
 	switch (k) {
-		case _L_STRING_CTRL: {return true;}
-		case _L_UNKNOWN: {return true;}
-		case _L_IF: {return true;}
-		case _L_OBJECTCODENAME: {return true;}
-		case _L_BlockStart: {return true;}
-		case _L_SEPARATOR: {return true;}
-		case _L_TABLE_END: {return true;}
-		case _L_CVT_DOUBLE: {return true;}
-		case _L_CVT_INTEGER: {return true;}
+		case _L_STRING_CTRL:
+		case _L_UNKNOWN:
+		case _L_IF:
+		case _L_OBJECTCODENAME:
+		case _L_BlockStart:
+		case _L_SEPARATOR:
+		case _L_TABLE_END:
+		case _L_CVT_DOUBLE:
+		case _L_CVT_INTEGER:
+		case _L_FIXEDADDRESS: {return true;}
 		default: {return false;}
 	}
 }
@@ -518,6 +520,7 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 	std::string cache0;
 	std::string cache1;
 	_Lua_Lex_Keys cache2;
+	bool skipCheckFlag = false;
 	// Attrib
 	LuaLexFrame data0;
 	// Closures
@@ -626,6 +629,8 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 					buff._data = std::vector<uint8_t>(key.begin(), key.end());
 					buff.debugSymbolLine = debugAttrib;
 					buff.toTypeConvert = cache2;
+					buff.skipcheck = skipCheckFlag;
+					skipCheckFlag = false;
 					cache2 = static_cast<_Lua_Lex_Keys>(0);
 					vct.push_back(buff);
 				}
@@ -669,6 +674,10 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 				}
 				case _L_CVT_INTEGER: {
 					cache2 = _L_CVT_INTEGER;
+					break;
+				}
+				case _L_FIXEDADDRESS: {
+					skipCheckFlag = !skipCheckFlag;
 					break;
 				}
 				case _L_IF: {

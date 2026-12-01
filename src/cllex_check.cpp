@@ -413,6 +413,7 @@ static std::string pushDump(std::vector<LuaLexFrame> *k) {
 }
 
 std::vector<LuaLexFrame> simplifyExpression(std::vector<LuaLexFrame> *keys, _SCOPE_EMU *now) {
+    return *keys;// Could do anything but for now, this keeps as it is.
     LuaLexFrame Actual(_L_NONE);
     std::vector<LuaLexFrame> vct; // Simplified version of *keys
     bool concat = false;
@@ -945,10 +946,6 @@ Values *getValueFromtable(std::vector<LuaLexFrame> *path) {
                     //Must search somewhere...
                     Values *_VL = (Values*)_F_ASM_NOTGUARANTEED_GETPTR_NOALLOC(m_General, (TString*)NOW.a, &nullPtr);
                     if (*_VL != nullPtr) {
-                        /*if (lua_getVarType(gVal) != LuaTable) {
-                            m_LuaErrorHandler->reportWarning(_lua_es_FutureCrashAtRuntime, 0, std::string("Expected table got " + getLuaTypeString(lua_getVarType(gVal))));
-                            return nullptr;
-                        }*/
                         // Search value and the put it
                         ptr = _VL;//lua_getPtr(gVal);
                     } else {
@@ -1388,8 +1385,11 @@ std::vector<LuaLexFrame> analizeNupdateConstantsNvars(std::vector<LuaLexFrame> *
                 break;
             }
             case _L_VARNAME: {
-                NOW.push_back(makeSinglePath(Keys, &pos));
-                (&NOW.at(NOW.size()-1))->local = _0_local;
+                bool skipCheckProto = AF.skipcheck;
+                LuaLexFrame frame = makeSinglePath(Keys, &pos);
+                frame.skipcheck = skipCheckProto;
+                frame.local = _0_local;
+                NOW.push_back(frame);
                 _0_local = false;
                 pos--;
                 break;
@@ -1516,7 +1516,7 @@ std::vector<LuaLexFrame> analizeNupdateConstantsNvars(std::vector<LuaLexFrame> *
                     LuaLexFrame _F(_L_RETURN);
                     if (AF.EXPR.size())
                         _F.EXPR_BRKT = std::move(computeExpression(AF.EXPR, nowScope, nullptr, false).at(0));
-                    _F.ATTRIB = AF.EXPR.size() ? 0 : 1;
+                    _F.ATTRIB = AF.EXPR.size();
                     _F.skipcheck = true; // Huh
                     toFocus->push_back(_F);
                     _1_ret0--;
@@ -1626,6 +1626,7 @@ std::vector<LuaLexFrame> analizeNupdateConstantsNvars(std::vector<LuaLexFrame> *
                     if (_1_cache_1.EXPR.size() > 0)
                         _FNCL.EXPR_BRKT = _1_cache_1.EXPR.at(0);
                     _FNCL.EXPR = computeExpression(AF.EXPR, nowScope);
+                    _FNCL.skipcheck = _1_cache_0.skipcheck;
                     toFocus->push_back(_FNCL);
                     _1_Path = false;
                     _1_Aadr = false;
@@ -1846,7 +1847,7 @@ std::vector<LuaLexFrame> analizeNupdateConstantsNvars(std::vector<LuaLexFrame> *
                     _spos++;
                 }
                 AF.EXPR = nExpr;
-                if (nowScope->mainScope) {
+                if (nowScope->mainScope || AF.skipcheck) {
                     if (AF.ATTRIB == 1) { // Is it a non addressable address? [lol]
                         AF.skipcheck = false;
                         AF.a = nullptr;
@@ -1857,7 +1858,7 @@ std::vector<LuaLexFrame> analizeNupdateConstantsNvars(std::vector<LuaLexFrame> *
                         AF.skipcheck = false;
                         goto _PUSH_0000;
                     }
-                    if ((uintptr_t)ptr != 0xF00000000000000F) { // That number is represented as NULL for it.
+                    if ((uintptr_t)ptr != 0xF00000000000000FULL) { // That number is represented as NULL for it.
                         AF.a = ptr; // Skip the first 8 bytes
                         AF.skipcheck = true; // Mark it as skippable check
                     }

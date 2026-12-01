@@ -1,6 +1,14 @@
 #include "lua.hpp"
 #include "cllex.hpp"
 #include <asmjit/core/builder.h>
+#include <asmjit/core/codeholder.h>
+#include <asmjit/core/compiler.h>
+#include <asmjit/core/emitter.h>
+#include <asmjit/core/errorhandler.h>
+#include <asmjit/core/func.h>
+#include <asmjit/core/globals.h>
+#include <asmjit/core/operand.h>
+#include <asmjit/core/virtmem.h>
 #include <asmjit/x86/x86builder.h>
 #include <asmjit/x86/x86globals.h>
 #include <asmjit/x86/x86operand.h>
@@ -31,7 +39,7 @@ using namespace asmjit::x86;
 
 asmjit::x86::Gp RR = x86::noReg;
 CL_RegisterAllocator *R = nullptr;
-asmjit::x86::Builder *a = nullptr;
+asmjit::x86::Compiler *a = nullptr;
 CL_LocalsAllocator *LA = nullptr;
 
 JitRuntime rt;
@@ -152,82 +160,8 @@ void lua_CheckIfOnList(const std::string it, std::vector<std::string> *TR) {
     TR->push_back(it);
 }
 
-void lua_checkPathNupdateHV(lua_AddrPath *P, std::unordered_map<std::string, uint32_t> *hv, std::vector<std::string> *TR, lua_Scope *S) {
-    ///
-    LuaLexFrame HEADER = *P->getHeader();
-    lua_CheckIfOnList(P->getHeaderVarString(), TR);
-    ///
-    std::string a = P->getHeaderVarString();
-    if (hv->find(a) != hv->end()) {
-        hv->at(a) = hv->at(a) + 1;
-    } else {
-        //Maybe on another.... Scope?
-        lua_Scope *CACHE = S->rSCOPE;
-        while (true) {
-            if (CACHE != nullptr) {
-                if (CACHE->HottestVariables.find(a) != CACHE->HottestVariables.end()) {
-                    CACHE->HottestVariables.at(a) = CACHE->HottestVariables.at(a) + 1;
-                    hv->insert(std::pair<std::string, uint32_t>(a, CACHE->HottestVariables.at(a))); // Include this so we can put a 'equal' to the actual scope
-                    break;
-                }
-            } else {
-                hv->insert(std::pair<std::string, uint32_t>(a, 1)); //Huh?
-                break;
-            }
-        }
-    }
-}
 
-void lua_checkExprData(lua_Expression *expr, lua_Scope *S, std::vector<std::string> *TR, std::unordered_map<std::string, uint32_t> *hv) {
-{return;}
-    std::vector<LuaLexFrame> *_ps0;
-    LuaLexFrame *_ps2;
-    uint16_t _ps1 = 0;
-    uint32_t _ps1l = 0;
-    while (true) {
-        try {
-            _ps0 = &expr->at(_ps1);
-        } catch (std::out_of_range &e) {
-            break;
-        }
-        while (true) {
-            try {
-                _ps2 = &_ps0->at(_ps1l);
-            } catch (std::out_of_range &e) {
-                break;
-            }
-            if (_ps2->key == _L_PATH) {
-                lua_checkPathNupdateHV(_ps2->addr, hv, TR, S);
-            }
-            _ps1l++;
-        }
-        _ps1++;
-    }
-}
 
-void updateVariablesUsageLevelToScope(lua_Scope *MAIN) {
-    //Mark the first 4.
-    std::unordered_map<std::string, bool> G;
-    for (auto &e: MAIN->HottestVariables) {
-        G[e.first] = true;
-    }
-    uint32_t c = MAIN->HottestVariables.size();
-    while (c) {
-        uint32_t maxpt = 0;
-        std::string cache = 0;
-        for (auto &i: MAIN->HottestVariables) {
-            if (G.at(i.first)) {
-                if (i.second >= maxpt) {
-                    maxpt = i.second;
-                    cache = i.first;
-                }
-            }
-        }
-        G.at(cache) = false;
-        MAIN->HVtoCompiler.push_back(std::pair<std::string, uint32_t>(cache, maxpt));
-        c--;
-    }
-}
 
 void updateVariablesTypes(lua_Scope *SCP) {
     
@@ -256,11 +190,21 @@ std::string dumpInfoo(std::vector<LuaLexFrame> S, bool putEndNOT = false) {
         _s.append("$[");
         _s.append(std::to_string(static_cast<int>(i.key)));
         _s.append("]");
+        if (i.key == _L_CALL) {
+            _s.append("::*");
+            _s.append(preCmpPath(i));
+            _s.append("::");
+        }
         if (i.key == _L_PATH) {
             _s.append("::");
             _s.append(preCmpPath(i));
             _s.append(":: ");
             goto _cnt;
+        }
+        if (i.key == _L_NUMBER) {
+            _s.append(":num(");
+            _s.append(std::string(i._data.begin(), i._data.end()));
+            _s.append(") ");
         }
         if (!i.keystring.empty()) {
             _s.append("<");
@@ -278,8 +222,16 @@ std::string dumpInfoo(std::vector<LuaLexFrame> S, bool putEndNOT = false) {
         }
         if (i.EXPR.size() > 0) {
             _s.append("{");
-            _s.append(dumpInfoo(i.EXPR.at(0), true));
-            _s.append("} ");
+            int64_t pos = 0;
+            for (std::vector<LuaLexFrame> &x: i.EXPR) {
+                _s.append(" POS::");
+                _s.append(std::to_string(pos));
+                _s.append("{");
+                _s.append(dumpInfoo(x, true));
+                _s.append("}");
+                pos++;
+            }
+            _s.append("}");
         }
         _cnt:
         asm volatile ( "nop" );
@@ -416,7 +368,6 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                 }*/
                 // Reverse to blockstart.
                 t_ = &_LastBLOCK->rSCOPE->symbols;
-                updateVariablesUsageLevelToScope(_LastBLOCK);
                 _LastBLOCK = _LastBLOCK->rSCOPE;
                 break;
             }
@@ -427,7 +378,6 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                 lua_Scope *nsc = new lua_Scope();
                 nsc->rSCOPE = _LastBLOCK;
                 nsc->symbols = std::unordered_map<std::string, lua_localSymbol>();
-                nsc->HottestVariables = std::unordered_map<std::string, uint32_t>();
                 _LastBLOCK->lSCOPE.push_back(nsc);
                 t_ = &nsc->symbols;
                 nsc->base_slot = _LastBLOCK->base_slot+_LastBLOCK->count;
@@ -508,18 +458,13 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                     c.p = _FRM.EXPR;
                     opcodes.push_back(c);
                 }
-                lua_checkExprData(&_FRM.EXPR, _LastBLOCK, &toRecover, &_LastBLOCK->HottestVariables);
                 break;
             }
             case _L_RETURN: {
                 lua_biOpCode c;
                 c.OPCODE = l_b_o_c_RET;
-                if (_FRM.ATTRIB) { // Empty.
-                    c.ATR = 0;
-                } else {
-                    c.ATR = 1;
-                    c.LLF = _FRM.EXPR_BRKT;
-                }
+                c.ATR = _FRM.ATTRIB;
+                c.LLF = _FRM.EXPR_BRKT;
                 opcodes.push_back(c);
                 break;
             }
@@ -577,20 +522,18 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                             LuaLexFrame *LABEL = _LABEL->addr->getHeader();
                             ///
                             lua_localSymbol sym;
-                            if (_current < 4) {
+                            if (_current < 3) {
                                 sym.qID = 2;
-                                sym.slot = (_current+1)*8;
+                                sym.slot = (_current)*8;
                             } else {
                                 sym.qID = 9;
                                 sym.slot = _counter2*8;
                                 _counter2++;
                             }
                             sym.id = _LABEL->addr->getHeaderVarString();
-                            if (_current < 2) {
-                                sym.availReg = "QRT0__ARGUMENTS__"+convertCounterIdToUniqueRegIdString(_current);
-                                sym.rawdata = 1;
-                            }
+                            sym.located = {x86::noReg, x86::Mem()};
                             startPoint->symbols.insert(std::pair<std::string, lua_localSymbol>(sym.id, sym));
+                            startPoint->varPositions[sym.id] = sym.slot;
                             _current++;
                         }
                     }
@@ -632,6 +575,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                     _vct.push_back(Path);
                     c.LLF = std::move(_vct);
                     c.ATR = 0;
+                    std::cout << std::dec << _FRM.a << std::endl;
                     c.fixedaddr = _FRM.skipcheck ? ((uint64_t)_FRM.a) : 0;
                     if (_CODENAME.key != _L_NONE) {
                         std::string *str = new std::string();
@@ -645,7 +589,6 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                 }
                 c.OPCODE = l_b_o_c_CFN;
                 c.p = _FRM.EXPR;
-                lua_checkExprData(&_FRM.EXPR, _LastBLOCK, &toRecover, &_LastBLOCK->HottestVariables);
                 opcodes.push_back(c);
                 break;
             }
@@ -661,7 +604,6 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                 lua_Scope *nsc = new lua_Scope();
                 nsc->rSCOPE = _LastBLOCK;
                 nsc->symbols = std::unordered_map<std::string, lua_localSymbol>();
-                nsc->HottestVariables = std::unordered_map<std::string, uint32_t>();
                 _LastBLOCK->lSCOPE.push_back(nsc);
                 t_ = &nsc->symbols;
                 nsc->base_slot = _LastBLOCK->base_slot+_LastBLOCK->count;
@@ -772,7 +714,6 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                 lua_Scope *nsc = new lua_Scope();
                 nsc->rSCOPE = _LastBLOCK;
                 nsc->symbols = std::unordered_map<std::string, lua_localSymbol>();
-                nsc->HottestVariables = std::unordered_map<std::string, uint32_t>();
                 _LastBLOCK->lSCOPE.push_back(nsc);
                 t_ = &nsc->symbols;
                 nsc->base_slot = _LastBLOCK->base_slot+_LastBLOCK->count;
@@ -847,7 +788,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
     mem.size = to_reserv;
     opcodes.push_back(mem);
     // Update variables usage.
-    opcodes = *lua_Scope::updateHottestVariablesForKeys(block0, &opcodes);
+    //opcodes = *lua_Scope::updateHottestVariablesForKeys(block0, &opcodes);
     return opcodes;
 }
 
@@ -883,7 +824,7 @@ lua_localSymbol *acquireVariableFromExtensionsPtr(std::string stringID, lua_Scop
                 actual = actual->rSCOPE;
             } else {
                 // Limit reached
-                return new lua_localSymbol{0, 3, 0, "", stringID};
+                return new lua_localSymbol{0, 3, 0, "", {x86::noReg, x86::Mem()}};
             }
         }
     }
@@ -1028,170 +969,8 @@ x86::Gp _CLHASM__getGPbyNumber(uint64_t i) {
     return x86::noReg;
 }
 
-_CLHASM__funcArgs *_CLHASM__buildArgs(std::vector<std::vector<LuaLexFrame>> &pCDATA, lua_Scope *scope) {
-    _CLHASM__funcArgs *res = new _CLHASM__funcArgs;
-    uint64_t counter = 0; // 0 == rdi, 1 == rsi, 2 == rdx, ... = stack.
-    bool useStask = 0;
-    int32_t startingOffset = 0;
-    GeneralRegister **args = reinterpret_cast<GeneralRegister**>(res);
-    if (pCDATA.size() == 0) {
-        return nullptr; // No arguments, just run that function
-    } else {
-        for (std::vector<LuaLexFrame> &i: pCDATA) {
-            if (i.at(0).key == _L_OVERALLTYPECHECKER) { // Ignore space.
-                continue;
-            }
-            if (useStask) {
-                // Using stack as mainframe... SUpposedd.
-                std::string _tmpRegName = sGenStringLiteralRandom("TMP0");
-                GeneralRegister *tmpReg = R->createGR(_tmpRegName);
-                ///
-                std::tuple<bool, x86::Gp, const std::string> k = CLUA_EvalExprNReturn(&i, scope, std::pair<bool, const std::string>(true, _tmpRegName), false);
-                auto [way, registerRaw, registerName] = k;
-                if (way) {
-                    // Using registerName
-                    int32_t memOffset = R->getNextQwordNupdate();
-                    if (!startingOffset)
-                        startingOffset = memOffset;
-                    a->mov(x86::qword_ptr(x86::rbp, memOffset), S(registerName));
-                } else {
-                    int32_t memOffset = R->getNextQwordNupdate();
-                    if (!startingOffset)
-                        startingOffset = memOffset;
-                    a->mov(x86::qword_ptr(x86::rbp, memOffset), registerRaw);
-                }
-                R->destroyGR(_tmpRegName);
-            } else {
-                // Push those registers.
-                x86::Gp reg_0_ = _CLHASM__getGPbyNumber(counter);
-                if (reg_0_ == x86::noReg) {
-                    // Use stack
-                    useStask = !useStask;
-                    continue;
-                } else {
-                    std::string _regName = "_ARGUMENTSOPTION@"+std::to_string(counter);
-                    GeneralRegister *reg = R->createGR(_regName, false, reg_0_);
-                    CLUA_EvalExprNReturn(&i, scope, std::pair<bool, const std::string>(true, _regName), false);
-                    // Save
-                    args[counter] = reg;
-                }
-            }
-            counter++;
-        }
-    }
-    if (useStask) {
-        // Pass it like an object.
-        a->lea(x86::rdx, x86::qword_ptr(x86::rbp, startingOffset));
-    }
-    res->PADDING = counter;
-    return res;
-}
 
-static void _CLHASM__callFuncOBJ(lua_biOpCode &data, lua_Scope *scope) {
-    if (data.ptr) {
-        std::string objName = *((std::string*)data.ptr);
-        if (ObjectFuncIds.find(objName) == ObjectFuncIds.end()) {
-            m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, ("Invalid object name: "+objName).c_str());
-            m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Skipping object execution.");
-        } else {
-            std::unordered_map<std::string, uint64_t> *_FUNCS = &ObjectFuncIds.at(objName);
-            if (data.LLF.at(0).key == _L_PATH) {
-                if (data.LLF.at(0).addr->needToResolveAddr()) {
-                    m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Needed to resolve address, but object execution denied.");
-                    goto _END;
-                } else {
-                    uint64_t fAddr = 0;
-                    LuaLexFrame *FRB = data.LLF.at(0).addr->getBack();
-                    std::string fName = std::string(FRB->_data.begin(), FRB->_data.end());
-                    try {
-                        fAddr = _FUNCS->at(fName);
-                    } catch (std::out_of_range &e) {
-                        m_LuaErrorHandler->reportWarning(_lua_es_NonFunction, 0, "Object's required function doesn't exist!");
-                        goto _END;
-                    }
-                    a->mov(x86::rbx, fAddr);
-                    ///
-                    LuaLexFrame _SELF(_L_PATH); 
-                    lua_AddrPath *p = new lua_AddrPath();
-                    p->assignNewAddr(std::vector<LuaLexFrame>{*FRB});
-                    p->getBack()->_LK = true;
-                    _SELF.addr = p;
-                    _SELF.ATTRIB = 0;
-                    lua_Expression E = _CPP__insertToFirstPosition(std::vector<LuaLexFrame>{_SELF}, &data.p);
-                    ///
-                    _CLHASM__funcArgs *ARGS = _CLHASM__buildArgs(E, scope);
-                    R->emitCall();
-                    a->call(fAddr);
-                    // Clean up those registers.
-                    uint16_t addernum = 0;
-                    while (ARGS->PADDING) {
-                        if (ARGS->PADDING > 2) {
-                            ARGS->PADDING = 3;
-                        }
-                        std::string _regName = "_ARGUMENTSOPTION@"+std::to_string(addernum);
-                        R->destroyGR(_regName);
-                        ARGS->PADDING--;
-                        addernum++;
-                    }
-                }
-            } 
-        }
-    }
-    _END:
-}
 
-static void _CLHASM__call(lua_biOpCode &data, lua_Scope *scope) {
-    // First search address for this.
-    if (!data.ATR) { // Non expression type.
-        if (data.fixedaddr) {
-            _CLHASM__funcArgs *ARGS = _CLHASM__buildArgs(data.p, scope);
-            R->emitCall();
-            a->call(lua_getPtr(*(Values*)(data.fixedaddr)));
-            uint16_t addernum = 0;
-            while (ARGS->PADDING) {
-                if (ARGS->PADDING > 2) {
-                    ARGS->PADDING = 3;
-                }
-                std::string _regName = "_ARGUMENTSOPTION@"+std::to_string(addernum);
-                R->destroyGR(_regName);
-                ARGS->PADDING--;
-                addernum++;
-            }
-        } else {
-            // Common way
-            if (data.ptr) {
-                // Object callings on the other side!
-                _CLHASM__callFuncOBJ(data, scope);
-            } else {
-                auto [way, regRaw, regName] = CLUA_EvalExprNReturn(&data.LLF, scope, std::pair<bool, std::string>(false, ""), false);
-                a->mov(x86::rbx, way ? S(regName) : regRaw);
-                if (way) {
-                    a->mov(x86::r11, PTR_MASK);
-                    a->and_(x86::rbx, x86::r11);
-                }
-                cont0:
-                _CLHASM__funcArgs *ARGS = _CLHASM__buildArgs(data.p, scope);
-                std::vector<std::string> K = R->emitCall();
-                a->call(x86::rbx);
-                // Return latest occupied registers.
-                for (std::string &I: K) {
-                    S(I);
-                }
-                // Clean up used registers.
-                uint16_t addernum = 0;
-                while (ARGS->PADDING) {
-                    if (ARGS->PADDING > 2) {
-                        ARGS->PADDING = 3;
-                    }
-                    std::string _regName = "_ARGUMENTSOPTION@"+std::to_string(addernum);
-                    R->destroyGR(_regName);
-                    ARGS->PADDING--;
-                    addernum++;
-                }
-            }
-        }
-    }
-}
 
 // Let's abuse a own compiler bug for optimized entries!
 std::unordered_map<std::string, lua_localSymbol*> _GENERAL_SAVEDVARS;
@@ -1258,301 +1037,6 @@ uint8_t _getForTypeExpression(lua_Expression *K) {
 
 static bool _upperVarsNotRequiredHighRegistersSlot = true;
 
-void frontNlowerPushes(x86::Builder *a, std::vector<lua_biOpCode> *quote, bool way) {
-    // Uh oh.
-    lua_biOpCode *code = &quote->at(quote->size()-3);
-    if (code->OPCODE != l_b_o_c_UPV) {
-        m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, std::string("Expected OpCode{l_b_o_c_UPV=19} doesn't exist at posTotal-3"));
-        m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, std::string("Got: ") + std::to_string(code->OPCODE));
-        m_LuaErrorHandler->setFatal(true);
-    }
-    if (code->ATR == 0) {
-        if (!way) {
-            a->pop(x86::rbx);
-        } else {
-            a->push(x86::rbx);
-        }
-        _upperVarsNotRequiredHighRegistersSlot = true;
-        return;
-    }
-    _upperVarsNotRequiredHighRegistersSlot = false;
-    if (way) {
-        a->push(x86::r12);
-        a->push(x86::r13);
-        a->push(x86::r14);
-        a->push(x86::r15);
-        a->push(x86::rbx);
-    } else {
-        a->pop(x86::rbx);
-        a->pop(x86::r15);
-        a->pop(x86::r14);
-        a->pop(x86::r13);
-        a->pop(x86::r12);
-    }
-}
-
-lua_localSymbol *getFreeSymToOccupy(x86::Builder *a, lua_Scope *scope) {
-    uint64_t X = 0;
-    while (X < 4) {
-        try {
-            auto i = scope->HVtoCompiler.at(X);
-            std::string name = i.first;
-            lua_localSymbol *SYM = acquireVariableFromExtensionsPtr(name, scope);
-            if (SYM && SYM->cacheReg == 0) {
-                return SYM;
-            }
-        } catch (std::out_of_range &e) {
-            return nullptr;
-        }
-        X++;
-    }
-    return nullptr;
-}
-
-// a = Compiler
-// Scope = 'Right Now' scope
-// Symbols = Actual symbols [Used variables on registers]
-void updateCacheRegisters(x86::Builder *a, lua_Scope *Scope, std::unordered_map<uint8_t, lua_localSymbol*> *Symbols) {
-    if (_upperVarsNotRequiredHighRegistersSlot) {
-        return;
-    }
-    
-    // Update registers.
-    // Iterate with the first 4 items available on the scope side.
-    uint8_t _register_0 = 0;
-    std::vector<uint8_t> freeRegisters; // Search for free registers as we go. But do not delete those registers which we need data.
-    //std::unordered_map<uint8_t, bool> _notAllowedHV;
-    bool canOccupyReg = true;
-    uint8_t _register = 0;
-    lua_localSymbol *sym = nullptr;
-    std::unordered_map<uint8_t, bool> _optRegisterAlloc;
-    for (uint8_t i = 0; i < 4; i++) {
-        lua_localSymbol *sym = Symbols->at(i);
-        if (sym) {
-            _optRegisterAlloc[i] = true;
-        } else
-            _optRegisterAlloc[i] = false; // Do not take or save a register which has unknown data
-    }
-    while (_register_0 < 4) {
-        // Get name
-        std::string name;
-        try {
-            auto _item = Scope->HVtoCompiler.at(_register_0);
-            name = _item.first;
-        } catch (std::out_of_range &e) {break;}
-        // Proceed.
-        canOccupyReg = true;
-        _register = 0;
-        sym = nullptr;
-        bool _jmp0 = false;
-        while (_register < 4) { // See which we do not need to delete.
-            try {
-                sym = Symbols->at(_register);
-            } catch (std::out_of_range &e) {break;}
-            if (sym != nullptr && sym->id == name) {
-                qlog0._log2(("TO_BE_HANDLED: {"+name+", ptr="+std::to_string((uint64_t)sym)+", regid: "+std::to_string(_register)+"}\n").c_str());
-                qlog0._log2(">>> Can't occupy regSlot: ");
-                qlog0._log2(std::to_string(_register+1).c_str());
-                qlog0._log2(" :: ");
-                qlog0._log2(sym->id.c_str());
-                qlog0._log2(" :: cacheReg=");
-                qlog0._log2(std::to_string(sym->cacheReg).c_str());
-                qlog0._log2("\n");
-                canOccupyReg = false;
-                _optRegisterAlloc[_register] = false;
-                goto _justSum;
-            } else if (sym && sym->id != name) {
-                _optRegisterAlloc[_register] = true;
-            }
-            _register++;
-        }
-        qlog0._log2("Occupying for: ");
-        qlog0._log2(name.c_str());
-        qlog0._log2("\n");
-        if (canOccupyReg) {
-            freeRegisters.push_back(_register_0);
-        }
-        _justSum:
-        _register_0++;
-    }
-    // Use freed registers.
-    uint8_t _c = 0;
-    //GeneralRegister *mask = R->createGR("maskForPtrs");
-    //a->mov(S("maskForPtrs"), (uint64_t)PTR_MASK);
-    bool _putMaskIfUsed = false;
-    bool _ignoreSubRegisterOptimizations = false;
-    if (freeRegisters.size() == 0)
-        goto _reCheckVars__SAVE;
-    while (_c < 4) {
-        std::string name;
-        qlog0._log2("Seeking for var loading..\n");
-        try {
-            auto _item = Scope->HVtoCompiler.at(_c);
-            name = _item.first;
-        } catch (std::out_of_range &e) {break;}
-        lua_localSymbol *slot = acquireVariableFromExtensionsPtr(name, Scope);
-        qlog0._log2(("TO_BE_USED: {"+name+", ptr="+std::to_string((uint64_t)slot)+", regid: "+std::to_string(_c)+"}\n").c_str());
-        uint8_t track = freeRegisters.size();
-        uint8_t _st0 = 1;
-        if (slot->cacheReg == 0) {
-            uint8_t regId;
-            if (track > 0) {
-                regId = freeRegisters.back();
-            } else {
-                break;
-            }
-            
-            if (_ignoreSubRegisterOptimizations)
-                goto _ignoreOptimizationMethods;
-            // Track optional registers. 
-            if (track == 1 && slot->qID != 3) // Ignore the m_General ones.
-                goto _ignoreOptimizationMethods;
-            if (_optRegisterAlloc.at(regId)) {
-                // if (track > 1) {
-                    // We're using the back register.
-                    _repeat:
-                    try {
-                        regId = freeRegisters.at(freeRegisters.size()-_st0);
-                    } catch (std::out_of_range &e) {
-                        // No available registers, so continue with the first.
-                        regId = freeRegisters.back();
-                        _ignoreSubRegisterOptimizations = true;
-                        goto _ignoreOptimizationMethods;
-                    }
-                    _st0++;
-                    if (_optRegisterAlloc.at(regId)) {
-                        goto _repeat;
-                    }
-                // }
-            }
-            _ignoreOptimizationMethods:
-            freeRegisters.pop_back();
-            if (_optRegisterAlloc.at(regId)) {
-                if (slot->qID == 3) {// Do not overwrite a used value if General Variable
-                    _c++;
-                    continue;
-                }
-                _optRegisterAlloc[regId] = false;
-                // Couldn't resolve, so erase it gracefully.
-                lua_localSymbol *sym = Symbols->at(regId);
-                qlog0._log2(">>> Saving{O} ");
-                qlog0._log2(sym->id.c_str());
-                qlog0._log2(" :2: ");
-                qlog0._log2(std::to_string(sym->cacheReg).c_str());
-                qlog0._log2("\n");
-                GeneralRegister *r0 = R->createGR("r0"+sym->id);
-                _ASM__searchSymbolToUse("r0"+sym->id, returnCompiledString(sym->id), Scope, 2);
-                a->mov(x86::qword_ptr(SX("r0"+sym->id)), _ASMH__parseVarCacheRef(sym->cacheReg));
-                R->destroyGR("r0"+sym->id);
-                qlog0._log2(">>> END SAVE ");
-                qlog0._log2(sym->id.c_str());
-                qlog0._log2(" :: ");
-                qlog0._log2(std::to_string(sym->cacheReg).c_str());
-                qlog0._log2("\n");
-                sym->cacheReg = 0;
-            }
-            _st0 = 0;
-            if (slot->qID == 3) { // Let's use a nonwritable
-                qlog0._log2("{non writable rXX reg for m_General variable}\n");
-                lua_localSymbol *q = new lua_localSymbol;
-                //q->slot = slot->slot;
-                memcpy(&q->slot, &slot->slot, 8);
-                q->cacheReg = regId+1;
-                q->qID = 3;
-                q->id = name;
-                _GENERAL_SAVEDVARS[slot->id] = slot;
-            }
-            qlog0._log2(">>> Loading ");
-            qlog0._log2(slot->id.c_str());
-            qlog0._log2(" ");
-            qlog0._log2(std::to_string(slot->qID).c_str());
-            qlog0._log2("\n");
-            GeneralRegister *reg = R->createGR("load"+slot->id);
-            _ASM__searchSymbolToUse("load"+slot->id, returnCompiledString(slot->id), Scope, false);
-            a->mov(x86::r11, PTR_MASK);
-            a->and_(S("load"+slot->id), x86::r11);
-            a->mov(_ASMH__parseVarCacheRef(regId+1), SX("load"+slot->id));
-            R->destroyGR("load"+slot->id, true);
-            slot->cacheReg = regId+1;
-            qlog0._log2(">>> Ended load ");
-            qlog0._log2(slot->id.c_str());
-            qlog0._log2("\n");
-            if (slot->qID != 3)
-                Symbols->at(regId) = slot;
-        }
-        _c++;
-    }
-    /// Maybe save those vars which aren't saved at all.
-    _reCheckVars__SAVE:
-    uint8_t c__ = 0;
-    while (c__ < 4) {
-        if (_optRegisterAlloc.at(c__)) {
-            lua_localSymbol *sym = Symbols->at(c__);
-            qlog0._log2(">>> Saving ");
-            qlog0._log2(sym->id.c_str());
-            qlog0._log2(" :1: ");
-            qlog0._log2(std::to_string(sym->cacheReg).c_str());
-            qlog0._log2("\n");
-            GeneralRegister *r0 = R->createGR("r0"+sym->id);
-            _ASM__searchSymbolToUse("r0"+sym->id, returnCompiledString(sym->id), Scope, 2);
-            a->mov(x86::qword_ptr(SX("r0"+sym->id)), _ASMH__parseVarCacheRef(sym->cacheReg));
-            R->destroyGR("r0"+sym->id, true);
-            qlog0._log2(">>> END SAVE ");
-            qlog0._log2(sym->id.c_str());
-            qlog0._log2(" :: ");
-            qlog0._log2(std::to_string(sym->cacheReg).c_str());
-            qlog0._log2("\n");
-            //sym->cacheReg = 0; // But theyre never 0.
-        }
-        c__++;
-    }
-}
-
-x86::Gp id_to_reg(uint8_t x) {
-    x86::Gp toReg = x86::noReg;
-    switch (x) {
-        case 0: {
-            toReg = x86::r12;
-            break;
-        }
-        case 1: {
-            toReg = x86::r13;
-            break;
-        }
-        case 2: {
-            toReg = x86::r14;
-            break;
-        }
-        case 3: {
-            toReg = x86::r15;
-            break;
-        }
-    }
-    return toReg;
-}
-
-uint8_t rIdTo_symbol(uint32_t i) {
-    return static_cast<uint8_t>(i) - 12;
-}
-
-std::pair<bool, x86::Gp> areThisVarInHotVars(std::string vname, std::unordered_map<uint8_t, lua_localSymbol*> *Symbols) {
-    uint8_t n = 0xFF;
-    for (uint8_t i = 0; i < 4; i++) {
-        lua_localSymbol *smb = Symbols->at(i);
-        // Proceed.
-        if (smb == nullptr)
-            continue;
-        if (smb->id == vname) {
-            n = i;
-            break;
-        }
-    }
-    if (n != 0xFF) {
-        return {true, id_to_reg(n)};
-    }
-    return {false, x86::noReg};
-}
-
 static void dumpinf(std::vector<lua_biOpCode> *c) {
     std::cout << "BIOPCODES: ";
     for (lua_biOpCode &k: *c) {
@@ -1578,9 +1062,9 @@ static void dumpinf(std::vector<lua_biOpCode> *c) {
  */
 
 struct _closure_helper {
-    std::string mainReg;
-    std::string cmpReg;
-    std::string stepReg;
+    x86::Gp mainReg;
+    x86::Gp cmpReg;
+    x86::Gp stepReg;
     uint8_t closureType = 0;
     int64_t toCmp_ = 0;
     int64_t step_ = 0;
@@ -1607,627 +1091,491 @@ uint32_t _stackframe_getMaxValue(uint64_t args) {
     }
 }
 
-// Search if the var are in symbols.
+class CL_ErrHandler: public ErrorHandler {
+public:
+    void handle_error(Error err, const char* msg, BaseEmitter *origin) override {
+        m_LuaErrorHandler->reportError(_lua_es_compilerError, 0, "Compiler error!");
+        m_LuaErrorHandler->reportError(_lua_es_compilerError, 0, msg);
+    }
+};
+
+x86::Gp stackFrame0_TEST;
+
+void _ASM__allocateArguments(x86::Compiler *cc, lua_Scope *scope, FuncNode *func) {
+    // If building a function, their arguments should be allocated and built so-on
+    int64_t offset = 0;
+    x86::Gp mArg = cc->new_gp64();
+    func->set_arg(2, mArg);
+    for (std::unordered_map<std::string, int64_t>::iterator i = scope->varPositions.begin(); i != scope->varPositions.end(); i++) {
+        lua_localSymbol *sym = &scope->symbols.at(i->first);
+        x86::Gp arg = cc->new_gp64();
+        if (offset < 2) {
+            func->set_arg(offset, arg);
+            sym->located.first = arg;
+            stackFrame0_TEST = arg;
+        } else {
+            x86::Mem stackMem;
+            stackMem.set_base(mArg);
+            stackMem.set_offset(sym->slot);
+            sym->located.second = stackMem;
+        }
+        offset += 1;
+    }
+}
 
 #include <deque>
 #include "clobject.hpp"
 StringLogger qlog0;
 
-// Precompiler [Uses _Lua_Keywords_Asm for optimization and labeling]
-void *luaBundleFunction(std::vector<lua_biOpCode> *_CODE, lua_Scope *THREADRIPPER, bool _online_gen, void *F_MEM_UF, void *F_MEM_SCR, bool Script) {
-    // Clear last buffer.
-    qlog0.clear();
-    if (_online_gen) {
-        lua_Registers.at(REG_RDI).cntId = _R_FUNC_ARGS_ENTRY;
-        lua_Registers.at(REG_RSI).cntId = _R_FUNC_ARGS_ENTRY;
-        lua_Registers.at(REG_RCX).cntId = _R_FUNC_ARGS_ENTRY;
-    }
-    dumpinf(_CODE);
-    FunctionPointer FUNC;
-    FuncArgs *ARGS;
-    std::vector<lua_biOpCode> CODE = std::vector<lua_biOpCode>(*_CODE);
-    FuncArgs *f_t_ = nullptr;
-    //std::vector<_lua_Keywords_Asm> ASM_INSTR;
-    std::unordered_map<uint8_t, lua_localSymbol*> *symbols = new std::unordered_map<uint8_t, lua_localSymbol*>({
-        {0, nullptr},
-        {1, nullptr},
-        {2, nullptr},
-        {3, nullptr},
-    });
-    std::deque<std::pair<Label, Label>> scopeBlocks;
-    lua_Scope *ActualScope;
-    bool _FOR = false;
-    CL_LocalsAllocator *LOCALS = new CL_LocalsAllocator();
-    LA = LOCALS;
-    uint32_t IF_statements;
-    // Assembly [ASMJIT]
+// 22 / NOVEMBER / 26 = Changed manual code to asmjit's compiler..
+
+void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bool _online_gen, void *F_MEM_UF, void *F_MEM_SCR, bool Script) {
+    //Heart of this programming language
+    dumpinf(opcodes);
+    CL_ErrHandler m_clerrhandler;
     CodeHolder code;
-    //rtS.resize(rtS.size());
-    code.init(rt.environment());
-    x86::Builder a_(&code);
-    a = &a_;
-    code.set_logger(&qlog0);
-    initializeRegistersData((void*)a);
-    _lua_Table__initializeAssembler(a);
-    CL_RegisterAllocator *CLRA = new CL_RegisterAllocator((void*)a);
-    R = CLRA;
-    // Initialize registers allocator
-    /*FuncDetail fn_;
-    fn_.init(FuncSignature::build<FuncArgs*, FuncArgs*>(), rt.environment());
-    FuncFrame frame;
-    frame.init(fn_);
-    
-    //Put arguments where they need to go.
-    FuncArgsAssignment args(&fn_);
-    args.assign_all(x86::rdi);
-    args.update_func_frame(frame);
-    frame.finalize();
-    
-    //Emit
-    a->emit_prolog(frame);*/
-    
-    
-    // magic
-    lua_biOpCode cache;
-    lua_1_biOpCode _LK = l_b_o_c_NUL;
-    uint32_t pos = 0;
-    Label k1;
-    Label k2;
-    Label k3;
-    Label k4;
-    //FuncSignature sig = FuncSignature::build<FuncArgs*, FuncArgs*>(CallConv::kIdHost);
-    //a->emit_prolog(sig);
-    Label _ENDPOINT_ = a->new_label();
-    Label _ENDPOINT_NONXORRAX_ = a->new_label();
-    a->push(x86::rbp);
-    a->mov(x86::rbp, x86::rsp);
-    frontNlowerPushes(a, _CODE, true);
-    uint16_t persize = 0;
-    std::unordered_map<std::string, uint16_t> _stack_mem;
-    //Args = (FuncArgs*)rdi
-    //ScrM = (void*)rsi // Script Memory Map
-    //FunM = (void*)rdx // Upper Function Memory Map
-    //Upper function
-    void *fMem;// = 
-    uint64_t *m64bit = (uint64_t*)F_MEM_UF;
-    //Must create or place an existing memory map for locals management.
-    //If this is an live function creation, it should ever exist on rsi as uint64_t address
-    //Make a own mmap for this.
-    lua_biOpCode tMem = _CODE->at(_CODE->size()-1);
-    uint32_t s = tMem.size;
-    uint32_t finalAllocMem = 0;
-    GeneralRegister *fM_ = nullptr;
-    if (!Script) {
-        //May sum some other bytes for those variables that are outside this @nested function
-        bool _allocatedMemorySave = false;
-        GeneralRegister *tmp0;
-        if (!_CODE->at(_CODE->size()-2).nestedtoUpValues.empty()) {
-            fM_ = CLRA->createGR("MemoryScript0");
-            tmp0 = CLRA->createGR("temporal0_regFunc0");
-            _allocatedMemorySave = true;
-            // Alloc
-            size_t tAlloc = _CODE->at(_CODE->size()-2).nestedtoUpValues.size();
-            tAlloc--;
-            fMem = mmap(nullptr, tAlloc*8, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-            // Sum to the offset of our main variables.
-            uint32_t base = 0;
-            std::vector<std::pair<std::string, lua_localSymbol>> Alloc;
-            a->movabs(x86::r10, (uint64_t)fMem);
-            for (std::string &var: _CODE->at(_CODE->size()-2).nestedtoUpValues) {
-                //Time to recover those vars
-                lua_localSymbol k;
-                k.qID = 4;
-                k.slot = base;
-                Alloc.push_back(std::pair<std::string, lua_localSymbol>(var, k)); //Register the local
-                a->mov(tmp0->GR_ID, (uint64_t)m64bit[acquireVariableFromExtensions(returnCompiledString(var), THREADRIPPER).slot]); // Copy raw bytes
-                a->mov(x86::qword_ptr(fM_->GR_ID, k.slot), tmp0->GR_ID);
-                base = base + 8;
-            }
-            for (std::pair<std::string, lua_localSymbol> &j: Alloc) {
-                //THREADRIPPER->symbols.insert(j);
-            }
-            // Destroy
-            CLRA->destroyGR("temporal0_regFunc0");
-        }
-        uint64_t *p = nullptr;
-        uint32_t _offset = s;
-        R->localsAllocated(s);
-        //finalAllocMem = 520 + s + (THREADRIPPER->lvl*8);
-        // Check alignment of the stack.
+    code.init(rt.environment(), rt.cpu_features());
+    code.set_error_handler(&m_clerrhandler);
+    x86::Compiler cc(&code);
+    FuncNode *main;
+    if (!_online_gen)
+        main = cc.add_func(FuncSignature::build<uint64_t>());
+    else
+        main = cc.add_func(FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
+    main->frame().set_indirect_branch_protection();
+    main->frame().set_avx_enabled();
+    a = &cc;
+    if (_online_gen)
+        _ASM__allocateArguments(&cc, scope, main);
+    /*
+    /// UNSUPPORTED BECAUSE OF COMPILER ///
+    if (Script) {
+        // Building a script
         
-        
-        GeneralRegister *tmp1 = CLRA->createGR("f_mem_scr");
-        
-        //finalAllocMem = 0xFFFF;
-        a->sub(x86::rsp, 0xFFF);
-        _0_0_0_CMPTIME_ASM_localStackFrameBytes -= 520;
-        _0_0_0_CMPTIME_ASM_localStackFrameBytes -= s;
-        a->mov(tmp1->GR_ID, (uint64_t)F_MEM_SCR);
-        _saveMem:
-        if (_allocatedMemorySave) {
-            a->mov(x86::qword_ptr(x86::rbp, -32), fM_->GR_ID);
-            CLRA->destroyGR("temporal0_regFunc0");
-        }
-        a->mov(x86::qword_ptr(x86::rbp, -496), tmp1->GR_ID); // Save pointer in case it are used.
-        _0_0_0_CMPTIME_ASM_isScript = false;
-        CLRA->destroyGR("f_mem_scr");
-        CLRA->destroyGR("MemoryScript0");
-    } else { //All locals from script SHOULD be saved in a map.
-        a->sub(x86::rsp, 0); 
-        if (s > 0) {
-            fMem = mmap(nullptr, s, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-            _0_0_0_CMPTIME_ASM_scriptMem = fMem;
-            _0_0_0_CMPTIME_ASM_isScript = true;
-            GeneralRegister *tmp0 = CLRA->createGR("f_mem_scr", false, x86::noReg, true);
-            a->mov(S("f_mem_scr"), (uint64_t)fMem);
+    } else {
+        // Building a function
+        if (!opcodes->at(opcodes->size()-2).nestedtoUpValues.empty()) {
+            // Theres some locals that must be saved
+            
         }
     }
+    */
+    x86::Gp virtualMemoryRegister;
+    uint32_t size = opcodes->at(opcodes->size()-1).size;
+    if (size > 0) {
+        void *mem;
+        Error err = asmjit::VirtMem::alloc(&mem, size, VirtMem::MemoryFlags::kAccessRW);
+        virtualMemoryRegister = cc.new_gp64(); // Would not create any problem if size==0
+        cc.mov(virtualMemoryRegister, Imm(mem));
+    }
+    qlog0.clear();
+    code.set_logger(&qlog0);
     std::vector<_closure_helper> closures;
-    uint_fast16_t for_cnt_;
-    ActualScope = THREADRIPPER;
-    LA->nextScope(ActualScope);
+    Label end = cc.new_label();
+    Label end_noXor = cc.new_label();
+    lua_biOpCode *opcode = nullptr;
+    lua_biOpCode *beforeOpcode = nullptr;
+    uint64_t iterator = 0;
+    lua_Scope *nowScope = scope;
+    std::deque<std::pair<Label, Label>> scopeBlocks;
+    x86::Gp toRet = x86::noReg;
     while (true) {
-        //Do/then and end parts should be blocks that when 'break' keyword used it should jump to end.
         try {
-            cache = CODE.at(pos);
+            opcode = &opcodes->at(iterator);
         } catch (std::out_of_range &e) {
-            // Uh oh!
-            goto _END_;
+            goto ENDSCRIPT;
         }
-        switch (cache.OPCODE) {
-            /*
-             * AND                              .
-             * NOT                              .
-             * OR                               .
-             * VTN (Variable address)           .
-             * IF                               .
-             * ELSE                             .
-             * ELSEIF                           .
-             * SCOPE                            .
-             * SCOPE_END                        .
-             * FOR                              .
-             * FOR EXPRESSION                   .
-             * CALL <arguments>                 .
-             * DECLARATION <to store addr>      .
-             * FIRST LEXICAL OPCODES            .
-             * SYNTAX SEPARATOR                 .
-             * FUNCTION                         .
-             * RAW LUA TO EVAL                  .
-             * TABLE                            .
-             * */
+        /*
+         * AND                              .
+         * NOT                              .
+         * OR                               .
+         * VTN (Variable address)           .
+         * IF                               .
+         * ELSE                             .
+         * ELSEIF                           .
+         * SCOPE                            .
+         * SCOPE_END                        .
+         * FOR                              .
+         * FOR EXPRESSION                   .
+         * CALL <arguments>                 .
+         * DECLARATION <to store addr>      .
+         * FIRST LEXICAL OPCODES            .
+         * SYNTAX SEPARATOR                 .
+         * FUNCTION                         .
+         * RAW LUA TO EVAL                  .
+         * TABLE                            .
+         * */
+        switch (opcode->OPCODE) {
             case l_b_o_c_SCP: {
-                // Scope start, has variables in it
-                ActualScope = cache.SCOPE;
-                _LK = cache.OPCODE;
-                // Update the variables cache
-                LA->nextScope(cache.SCOPE);
+                // Scope change
+                nowScope = opcode->SCOPE;
                 break;
             }
             case l_b_o_c_DEC: {
-                // Declaration.
-                bool _predef_one = false;
-                LuaLexFrame k;
-                uint32_t pos = 0;
-                std::pair<bool, x86::Gp> chk = areThisVarInHotVars(std::string(cache.LLF.at(0)._data.begin(), cache.LLF.at(0)._data.end()), symbols);
-                if (chk.first) { // High speed variable
-                    qlog0._log2("prepare Pointer for data alloc: <ONLY REGISTER>\n");
-                    std::tuple<bool, x86::Gp, const std::string> k = CLUA_EvalExprNReturn(&cache.p.at(0), ActualScope, std::pair<bool, const std::string>(false, ""), false, true);
-                    auto [way, regRaw, regName] = k;
-                    _ASM__movToReg(chk.second, way ? S(regName) : regRaw);
-                    R->destroyGR(regName);
-                    qlog0._log2("prepare done <ONLY REGISTER>\n");
-                    qlog0._log2("\n");
-                    _LK = cache.OPCODE;
-                    break;
+                // Kinds of..
+                // varAddress = contents
+                // Get the varAddress
+                x86::Gp varAddr = cc.new_gp64();
+                Operand rVarAddr = _ASM__getPathToSelGp(&opcode->LLF, varAddr, nowScope, true);
+                // Maybe it is a local, or either way it is a m_general variable (Must do not emerge both)
+                asmjit::Operand data = CLUA_EvalExprNReturn(&opcode->p.at(0), nowScope, {false, x86::noReg});
+                // Keep it simple.
+                if (!data.is_gp64() && !data.is_vec128()) {
+                    x86::Gp gData = cc.new_gp64();
+                    cc.emit(x86::Inst::kIdMov, gData, data);
+                    data = gData;
                 }
-                qlog0._log2("prepare Pointer for data alloc:\n");
-                bool _toHiSpeedReg = false;
-                GeneralRegister *r0 = R->createGR("h0lbocD1");
-                //r0->doNotSave = true;
-                x86::Gp uGp = _ASM__getPathToSelGp(&cache.LLF, "h0lbocD1", ActualScope, true);
-                if (uGp.id() > x86::Gp::Id::kIdR11) {
-                    _toHiSpeedReg = true;
-                } else
-                    a->mov(x86::rbx, S("h0lbocD1"));
-                qlog0._log2("Pointer saved to REGISTER:RBX\n");
-                auto [way, regRaw, regName] = CLUA_EvalExprNReturn(&cache.p.at(0), ActualScope, std::pair<bool, const std::string>(false, ""), false, _toHiSpeedReg);
-                qlog0._log2("save [ret] to REGISTER:RBX>>\n");
-                a->mov(x86::qword_ptr(x86::rbx), way ? S(regName) : regRaw);
-                if (_toHiSpeedReg) {
-                    // Should update hot variables register if available..
-                    a->mov(x86::r11, PTR_MASK);
-                    a->mov(uGp, way ? S(regName) : regRaw);
-                    a->and_(uGp, x86::r11);
-                }
-                R->destroyGR("h0lbocD1");
-                R->destroyGR(regName);
-                qlog0._log2("[[UPPER DONE]]\n");
-                qlog0._log2("\n");
-                _LK = cache.OPCODE;
+                cc.emit(data.is_vec128() ? x86::Inst::kIdMovq : x86::Inst::kIdMov, rVarAddr, data);
                 break;
             }
             case l_b_o_c_IFS: {
-                // Only values with NIL flag or false flag will don't allow the execution of this.
-                LuaType _UNK = LuaUnknown;
-                //_F_ASM_MultiUse_EvalUntil(&cache.p.at(0), &a, ActualScope, _L_NONE, &_UNK, false, 0);
-                qlog0._log2("if() start\n");
-                qlog0._log2("if() start::data\n");
-                qlog0._log2("if() start::data::size() = ");
-                qlog0._log2(std::to_string(cache.p.at(0).size()).c_str());
-                qlog0._log2("\n");
-                qlog0._log2("if() start::data::data[$]() = ");
-                for (LuaLexFrame &i: cache.p.at(0)) {
-                    qlog0._log2("$[");
-                    qlog0._log2(std::to_string(i.key).c_str());
-                    qlog0._log2("] ");
-                }
-                qlog0._log2("\n");    
-                auto [way, regRaw, regName] = CLUA_EvalExprNReturn(&cache.p.at(0), ActualScope, std::pair<bool, const std::string>(false, ""), false, true);
-                qlog0._log2("if() start::endData\n");
-                // Let's see...
-                // on rdi.
-                Label _STARTPOINT = a->new_label();
-                Label _ENDPOINT = a->new_label();
-                a->test(way ? S(regName) : regRaw, way ? S(regName) : regRaw);
-                a->jz(_ENDPOINT);
-                a->bind(_STARTPOINT);
-                scopeBlocks.push_back(std::pair<Label, Label>(_STARTPOINT, _ENDPOINT)); // startpoint and endpoint
-                closures.push_back(_closure_helper{"", "", "", 1, 0, 0, nullptr});
-                IF_statements++;
-                // Scope start, has variables in it
-                ActualScope = cache.SCOPE;
-                _LK = cache.OPCODE;
-                // Update the variables cache
-                LA->nextScope(cache.SCOPE);
-                qlog0._log2("if() end\n");
+                Label startPoint = cc.new_label();
+                Label endPoint = cc.new_label();
+                x86::Gp data = cc.new_gp64();
+                asmjit::Operand rData = CLUA_EvalExprNReturn(&opcode->p.at(0), nowScope, {true, data});
+                //if (!rData.is_gp64())
+                //    cc.emit(rData.is_vec128() ? x86::Inst::kIdMovq : x86::Inst::kIdMov, data, rData);
+                    
+                cc.test(data, data);
+                cc.jz(endPoint);
+                cc.bind(startPoint);
+                //
+                scopeBlocks.push_back(std::pair<Label, Label>(startPoint, endPoint));
+                closures.push_back(_closure_helper{x86::noReg, x86::noReg, x86::noReg, 1, 0, 0, nullptr});
+                nowScope = opcode->SCOPE;
                 break;
             }
             case l_b_o_c_FOR: {
-                // Scope start, has variables in it
-                qlog0._log2("start::For__\n", 0xD);
-                ActualScope = cache.SCOPE;
-                _LK = cache.OPCODE;
-                // Update the variables cache
-                qlog0._log2("mid::For__<UpdateScopeVariables::START>\n");
-                LA->nextScope(cache.SCOPE);
-                qlog0._log2("mid::For__<UpdateScopeVariables::END>\n");
-                // Calculate which type of expr this has to offer.
-                
-                uint8_t _type = _getForTypeExpression(&cache.p);
-                TString *varname = (TString*)cache.ptr;
-                switch (_type) {
+                nowScope = opcode->SCOPE;
+                uint8_t forType = _getForTypeExpression(&opcode->p);
+                TString *vName = (TString*)opcode->ptr;
+                switch (forType) {
                     case 0: {
                         m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, std::string("Internal error. Type for 'for' expression is 0"));
                         m_LuaErrorHandler->setFatal(true);
                         return nullptr;
                     }
                     case 1: {
-                        // Number count
-                        // Let's use our variables.
-                        // First, search it.
-                        int64_t _register1_HSV = 0;
-                        std::string register_1_N = sGenStringLiteralRandom("l_b_o_c_FOR");
-                        R->createGR(register_1_N);
-                        std::pair<x86::Gp, bool> register_1 = _ASM__searchSymbolToUse(register_1_N, varname, ActualScope, true);
-                        bool HighSpeedRegister = register_1.second;
-                        if (HighSpeedRegister) {
-                            R->destroyGR(register_1_N);
-                            register_1_N = ":RR:";
-                            _register1_HSV = register_1.first.id();
-                        }
-                        // Seek local variable info for next vars.
-                        if (!_register1_HSV) {
-                            lua_localSymbol *SYM = acquireVariableFromExtensionsPtr(varname, ActualScope);
-                            SYM->availReg = register_1_N;
+                        // Numeric iterator
+                        x86::Gp iterator = cc.new_gp64();
+                        std::pair<Operand, bool> varD = _ASM__searchSymbolToUse(iterator, vName, nowScope, true);
+                        if (varD.second) {
+                            // Should crash
+                            m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, std::string("Internal error. Variable 'local' for 'for' expression aren't local"));
+                            m_LuaErrorHandler->setFatal(true);
+                            return nullptr;
                         } else {
-                            // Show that variable being on HSV
-                            //lua_localSymbol *SYM = acquireVariableFromExtensionsPtr(varname, ActualScope);
-                            //SYM->cacheReg = register_1.first.id();
+                            // varD.first should be a memory address or a live register (Teorically this is not possible)
+                            x86::Mem slot;
+                            x86::Gp varReg = cc.new_gp64();
+                            lua_localSymbol *sym = acquireVariableFromExtensionsPtr(vName, nowScope);
+                            if (sym) {
+                                slot.set_base(virtualMemoryRegister);
+                                slot.set_offset(sym->slot);
+                                iterator = varReg;
+                                sym->located.first = iterator;
+                                sym->located.second = slot;
+                            } else {
+                                m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, std::string("Internal error. Variable slot are nullptr for 'for' expression"));
+                                m_LuaErrorHandler->setFatal(true);
+                                return nullptr;
+                            }
                         }
-                        qlog0._log2("\033[31m");
-                        std::string startPointReg = "NOP"; // Number which we need to reach.
-                        std::string toCmpReg = "NOP"; // Reached point ptr
-                        std::string stepReg = "NOP"; // How many steps should take every iteration.
-                        // Extract values from the expression.
-                        int64_t _hyperValue__startpoint = 0;
-                        int64_t _hyperValue__comparepoint = 0;
-                        int64_t _hyperValue__stepPoint = 0;
-                        bool _fI = false;
-                        for (std::vector<LuaLexFrame> &q: cache.p) {
-                            for (LuaLexFrame &b: q) {
-                                if (b.key == _L_PATH) {
-                                    // Skip the first iteration, as is.. This is the first variable to iterate, likely: <i> = 1, 2
-                                    if (!_fI) {
-                                        _fI = !_fI;
-                                        continue;
+                        // Now..
+                        x86::Gp *startPointReg = nullptr;     // i = <1>, 1, 1
+                        x86::Gp *stepReg = nullptr;           // i = 1, 1, <1>
+                        x86::Gp *reachedPointReg = nullptr;   // i = 1, <1>, 1
+                        int64_t imm_startPointReg = 0;
+                        int64_t imm_stepReg = 0;
+                        int64_t imm_reachedPointReg = 0;
+                        bool skipped_vName = false;
+                        std::pair<bool, Operand> statusPerFrame;
+                        for (std::vector<LuaLexFrame> &framevec: opcode->p) {
+                            for (LuaLexFrame &frame: framevec) {
+                                switch (frame.key) {
+                                    case _L_PATH: {
+                                        if (!skipped_vName) {
+                                            skipped_vName = !skipped_vName;
+                                            continue;
+                                        }
+                                        x86::Gp pathWay;
+                                        
+                                        statusPerFrame = {true, pathWay};
+                                        goto DEFAULT;
                                     }
-                                }
-                                if (b.key == _L_NUMBER) {
-                                    int64_t value = std::stoll(std::string(b._data.begin(), b._data.end()));
-                                    if (startPointReg == "NOP") {
-                                        startPointReg = "HYPERVALUE";
-                                        _hyperValue__startpoint = value;
-                                    } else if (toCmpReg == "NOP"){
-                                        toCmpReg = "HYPERVALUE";
-                                        _hyperValue__comparepoint = value;
-                                    } else if (stepReg == "NOP") {
-                                        stepReg = "HYPERVALUE";
-                                        _hyperValue__stepPoint = value;
+                                    case _L_NUMBER: {
+                                        statusPerFrame = {false, Imm(std::stoll(std::string(frame._data.begin(), frame._data.end())))};
                                     }
-                                } else {
-                                    if (b.key == _L_EXPRESSION) {
-                                        // SHOOOSH.
-                                        uint64_t *toSave = nullptr;
-                                        // Compare.
-                                        std::tuple<bool, x86::Gp, const std::string> K = CLUA_EvalExprNReturn(&cache.p.at(0), ActualScope, std::pair<bool, std::string>(true, ""), false, true); // rax will be ignored if using a high speed local var
-                                        auto [way, regRaw, regName] = K;
-                                        if (!way) { // it must be false to use regRaw
-                                            if (regRaw.id() > 11) {
-                                                if (startPointReg == "NOP") {
-                                                    startPointReg = ":RR:";
-                                                    _hyperValue__startpoint = regRaw.id();
-                                                } else if (toCmpReg == "NOP") {
-                                                    toCmpReg = ":RR:";
-                                                    _hyperValue__comparepoint = regRaw.id();
-                                                } else if (stepReg == "NOP") {
-                                                    stepReg = ":RR:";
-                                                    _hyperValue__stepPoint = regRaw.id();
-                                                }
+                                    default: {
+                                        if (statusPerFrame.second.op_type() == OperandType(0)) {
+                                            continue; // Should exit but i'm lazy
+                                        }
+                                        DEFAULT:
+                                        x86::Gp *selectedGp = startPointReg == nullptr ? startPointReg : (reachedPointReg == nullptr ? reachedPointReg : stepReg);
+                                        int64_t *imm = imm_startPointReg == 0 ? &imm_startPointReg : (imm_reachedPointReg == 0 ? &imm_reachedPointReg : &imm_stepReg);
+                                        if (selectedGp != nullptr || *imm != 0) {
+                                            // Everything was allocated..
+                                            goto finishedLine;
+                                        }
+                                        if (statusPerFrame.second.is_gp64()) {
+                                            // Maybe use them instead rather than alloc a new gp..
+                                            if (!startPointReg) {
+                                                // Cannot cast directly!
+                                                cc.xor_(iterator, iterator);
+                                                cc.mov(iterator, statusPerFrame.second.as<x86::Gp>());
+                                                startPointReg = new x86::Gp(); // Leave empty
+                                            } else
+                                                selectedGp = new x86::Gp(statusPerFrame.second.as<x86::Gp>());
+                                        } else {
+                                            // Maybe a imm or a vector
+                                            if (statusPerFrame.second.is_imm()) {
+                                                // Kind: can be saved as IMM
+                                                *imm = statusPerFrame.second.as<Imm>().value();
                                             } else {
-                                                //!!!
-                                            }
-                                        } else { // Uses new architecture.
-                                            if (startPointReg == "NOP") {
-                                                startPointReg = regName; // No need to create new ones..
-                                            } else if (toCmpReg == "NOP") {
-                                                toCmpReg = regName;
-                                            } else if (stepReg == "NOP") {
-                                                stepReg = regName;
+                                                if (statusPerFrame.second.is_vec128()) {
+                                                    // Kind: can be saved as IMM
+                                                    x86::Gp Gp = startPointReg == nullptr ? iterator : cc.new_gp64();
+                                                    cc.cvtsd2si(Gp, statusPerFrame.second.as<x86::Vec>());
+                                                    selectedGp = new x86::Gp(Gp);
+                                                } else if (statusPerFrame.second.is_mem()) {
+                                                    if (!startPointReg) {
+                                                        cc.mov(iterator, statusPerFrame.second.as<x86::Mem>());
+                                                    } else {
+                                                        x86::Gp Gp = cc.new_gp64();
+                                                        cc.mov(Gp, statusPerFrame.second.as<x86::Mem>());
+                                                        selectedGp = new x86::Gp(Gp);
+                                                    }
+                                                }/* else { // Some special lexical keys should be somewhere, so this could throw this error if a special key are found
+                                                    m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, std::string("Internal error. Other type for number iterator found, which is unsupported!"));
+                                                    m_LuaErrorHandler->setFatal(true);
+                                                    _ASM__doCrash(_lua_es_UnknownDataIdx); // Emit core dump
+                                                }*/
                                             }
                                         }
+                                        statusPerFrame = {false, Operand()};
+                                        break;
                                     }
                                 }
                             }
                         }
-                        closures.push_back(_closure_helper{register_1_N, toCmpReg, stepReg, 2, _hyperValue__comparepoint, _hyperValue__stepPoint, varname, _register1_HSV});
-                        if (startPointReg == ":RR:") { // High Speed Local
-                            x86::Gp RR = x86::Gp::make_r64(_hyperValue__startpoint);
-                            a->mov(S(register_1_N), RR);
-                        } else if (startPointReg == "HYPERVALUE") { // Direct value
-                            if (register_1_N != ":RR:")
-                                a->mov(S(register_1_N), _hyperValue__startpoint);
-                        } else { // Custom name register
-                            a->mov(x86::r11, PTR_MASK);
-                            a->and_(S(startPointReg), x86::r11);
-                            a->mov(S(register_1_N), S(startPointReg));
-                            R->destroyGR(startPointReg);
+                        finishedLine:
+                        if (imm_startPointReg > 0) {
+                            cc.mov(iterator, imm_startPointReg);
                         }
-                        // Create labels.
-                        Label _STARTPOINT = a->new_label();
-                        Label _ENDPOINT = a->new_label();
-                        a->bind(_STARTPOINT);
-                        scopeBlocks.push_back(std::pair<Label, Label>(_STARTPOINT, _ENDPOINT));
-                        // When reaching _ENDPOINT, must verify if num == final.
-                        qlog0._log2("mid::For__<MainStartScope>\n");
-                        qlog0._log2("\033[0m");
+                        closures.push_back(_closure_helper{iterator, reachedPointReg ? *reachedPointReg : x86::noReg, stepReg ? *stepReg : x86::noReg, 2, imm_reachedPointReg, imm_stepReg, vName, 0});
+                        Label startPoint = cc.new_label();
+                        Label endPoint = cc.new_label();
+                        cc.bind(startPoint);
+                        scopeBlocks.push_back({startPoint, endPoint});
+                        if (reachedPointReg)
+                            delete reachedPointReg;
+                        if (stepReg)
+                            delete stepReg;
+                        break;
+                    }
+                    case 2: {
+                        // [ for a, b in X ] do
                         break;
                     }
                 }
-                qlog0._log2("mid::For__<MainStartScope>\n");
                 break;
             }
             case l_b_o_c_ELI: {
-                
                 break;
             }
             case l_b_o_c_ELS: {
-                // Get the label on the latest part
-                Label _STARTPOINT = a->new_label();
-                a->jmp(_STARTPOINT);
-                a->bind(scopeBlocks.back().second);
+                Label startPoint = cc.new_label();
+                Label endPoint = cc.new_label();
+                cc.jmp(startPoint);
+                cc.bind(scopeBlocks.back().second); // Bind the endPoint of the latest 'if' block
                 scopeBlocks.pop_back();
-                Label _ENDPOINT = a->new_label();
-                scopeBlocks.push_back(std::pair<Label, Label>(_STARTPOINT, _ENDPOINT));
+                scopeBlocks.push_back({startPoint, endPoint});
                 break;
             }
             case l_b_o_c_SCE: {
-                // Let's see if FOR parent are there
-                uint16_t sv = 0;
-                qlog0._log2("\033[31m");
-                if (closures.back().closureType == 2) {
-                    for_cnt_--;
-                    qlog0._log2("end::For__<ReachedPoint>\n");
-                    // Counter is at some state..
-                    // Uhm, let's check registers.
-                    std::string MR = closures.back().mainReg; // Unique register.
-                    if (MR == ":RR:") {
-                        x86::Gp RR = x86::Gp::make_r64(closures.back().mainReg_HSV); // CMP MAIN POINT
-                        if (closures.back().cmpReg == ":RR:") {
-                            a->cmp(RR, x86::Gp::make_r64(closures.back().toCmp_));
-                        } else if (closures.back().cmpReg == "HYPERVALUE") {
-                            a->mov(x86::r11, closures.back().toCmp_);
-                            a->cmp(RR, x86::r11);
-                        } else {
-                            a->cmp(RR, S(closures.back().cmpReg));
-                        }
-                        a->jge(scopeBlocks.back().second);
-                        a->inc(RR);
-                        sv = 2;
-                    } else {
-                        // Direct.
-                        if (closures.back().cmpReg == ":RR:") {
-                            a->cmp(S(closures.back().mainReg), x86::Gp::make_r64(closures.back().toCmp_));
-                        } else if (closures.back().cmpReg == "HYPERVALUE") {
-                            a->mov(x86::r11, closures.back().toCmp_);
-                            a->cmp(S(closures.back().mainReg), x86::r11);
-                        } else {
-                            a->cmp(RR, S(closures.back().cmpReg));
-                        }
-                        sv = 2;
-                        a->jge(scopeBlocks.back().second);
-                        if (closures.back().stepReg == ":RR:") {
-                            a->add(S(closures.back().mainReg), x86::Gp::make_r64(closures.back().step_));
-                            sv = 2; 
-                        } else if (closures.back().stepReg == "HYPERVALUE") {
-                            a->mov(x86::r11, closures.back().step_);
-                            a->add(S(closures.back().mainReg), x86::r11);
-                            sv = 1;
-                        } else if (closures.back().stepReg == "NOP") {
-                            a->inc(S(closures.back().mainReg));
-                            sv = 1;
-                        }
-                    }
-                    a->jmp(scopeBlocks.back().first);
-                    
-                    qlog0._log2("end::For__<END>\n");
+                if (closures.empty()) {
+                    m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, std::string("Typing error. done/end keywords used without a code block start"));
+                    m_LuaErrorHandler->setFatal(true);
+                    _ASM__doCrash(_lua_es_BadTyping);
                 }
-                // At the most top must close.
-                a->bind(scopeBlocks.back().second);
-                // Update mainReg if used.
-                if (sv == 1) {
-                    std::string register_1_N = sGenStringLiteralRandom("l_b_o_c_SCE");
-                    R->createGR(register_1_N);
-                    std::pair<x86::Gp, bool> z = _ASM__searchSymbolToUse(register_1_N, closures.back()._vName, ActualScope, 2);
-                    a->mov(x86::r11, 0x7FF8);
-                    a->shl(x86::r11, 12);
-                    a->or_(S(closures.back().mainReg), x86::r11);
-                    a->mov(x86::qword_ptr(z.first), S(closures.back().mainReg));
-                    R->destroyGR(register_1_N);
-                    // Make that register be unavailable tho.
-                    R->destroyGR(closures.back().mainReg != ":RR:" ? closures.back().mainReg : "");
-                    R->destroyGR(closures.back().stepReg);
-                    R->destroyGR(closures.back().cmpReg);
-                    if (closures.back().mainReg != ":RR:") {
-                        lua_localSymbol *SYM = acquireVariableFromExtensionsPtr(closures.back()._vName, ActualScope);
-                        SYM->availReg = "";
+                switch (closures.back().closureType) {
+                    case 2: {
+                        Label notDone = scopeBlocks.back().first;
+                        Label done = scopeBlocks.back().second;
+                        x86::Gp mainGp = closures.back().mainReg;
+                        int64_t imm_STEP = closures.back().step_;
+                        int64_t imm_REAC = closures.back().toCmp_;
+                        
+                        // If using reachedPoint higher than imm32 value, then use a new register..
+                        Operand secEmitOp;
+                        if (static_cast<uint64_t>(imm_REAC) <= UINT32_MAX && imm_REAC != 0) {
+                            secEmitOp = Imm(static_cast<int32_t>(imm_REAC));
+                        } else {
+                            if (imm_REAC != 0) {
+                                x86::Gp toCmp = cc.new_gp64();
+                                cc.mov(toCmp, imm_REAC);
+                                secEmitOp = toCmp;
+                            } else {
+                                secEmitOp = closures.back().cmpReg;
+                            }
+                        }
+                        cc.emit(x86::Inst::kIdCmp, mainGp, secEmitOp);
+                        cc.jge(done);
+                        Operand stepAdd = imm_STEP > 0 ? Operand(Imm(imm_STEP)) : Operand(closures.back().stepReg);
+                        if (stepAdd.is_imm() || (stepAdd.id() != x86::noReg.id())) {
+                            if (stepAdd.is_imm()) {
+                                if (stepAdd.as<Imm>().value() > UINT32_MAX) {
+                                    x86::Gp nGp = cc.new_gp64();
+                                    cc.mov(nGp, stepAdd.as<Imm>());
+                                    stepAdd = nGp;
+                                }
+                            }
+                            cc.emit(x86::Inst::kIdAdd, mainGp, stepAdd);
+                        } else {
+                            cc.inc(mainGp);
+                        }
+                        cc.jmp(notDone);
+                        cc.bind(done);
+                        // mainGp should be saved
+                        lua_localSymbol *sym = acquireVariableFromExtensionsPtr(closures.back()._vName, nowScope);
+                        cc.mov(sym->located.second, mainGp);
+                        sym->located.first = x86::noReg;
+                        goto noBind;
                     }
-                } else if (sv == 2) {
-                    R->destroyGR(closures.back().mainReg);
-                    R->destroyGR(closures.back().stepReg);
-                    R->destroyGR(closures.back().cmpReg);
                 }
+                cc.bind(scopeBlocks.back().second);
+                noBind:
                 closures.pop_back();
                 scopeBlocks.pop_back();
-                // Exit scope.
-                ActualScope = ActualScope->rSCOPE;
-                LA->downscaleScope();
-                qlog0._log2("\033[0m");
+                nowScope = nowScope->rSCOPE;
                 break;
             }
             case l_b_o_c_STO: {
-                //a->mov(x86::rdi, (uint64_t)cache.V);
-                //getValueRequestedNput_to(x86::rbx, &cache.p.at(0));
-                // GET THE VALUE.
-                // always the first value, the multiple values one are STM
-                std::string aB = "Search var to use: ";
-                //aB.append(std::string(((TString*)cache.p.at(0).at(0).a)->data),((TString*)cache.p.at(0).at(0).a)->len);
-                //aB.append("\n");
-                qlog0._log2(aB.c_str());
-                //qlog0._log2(cache.p.at(0).at(0).addr->getHeaderVarString().c_str());
-                qlog0._log2("\n");
-                std::tuple<bool, x86::Gp, const std::string> K = CLUA_EvalExprNReturn(&cache.p.at(0), ActualScope, std::pair<bool, std::string>(false, ""), false);
-                auto [way, regRaw, regName] = K;
-                //_F_ASM_MultiUse_EvalUntil(&cache.p.at(0), &a, ActualScope, _L_NONE, &_);
-                int32_t offset = 0;
-                offset += cache.toMemOffset;
-                qlog0._log2("Save to PTR\n");
-                // script mem base string = f_mem_scr
-                if (!Script)
-                    a->mov(x86::qword_ptr(x86::rbp, (offset*-1)), way ? S(regName) : regRaw);
-                else {
-                    a->mov(x86::qword_ptr(S("f_mem_scr"), cache.toMemOffset), way ? S(regName) : regRaw);
-                }
-                if (way) {
-                    R->destroyGR(regName);
-                }
-                qlog0._log2("END save to PTR 'var'\n");
-                qlog0._log2("\n");
-                _LKUPDT:
-                _LK = cache.OPCODE;
+                x86::Gp data = cc.new_gp64();
+                asmjit::Operand rData = CLUA_EvalExprNReturn(&opcode->p.at(0), nowScope, {false, x86::noReg}, false);
+                // May need to allocate a new space for the local variable..
+                x86::Mem slot;
+                slot.set_base(virtualMemoryRegister);
+                slot.set_offset(opcode->toMemOffset);
+                cc.emit(x86::Inst::kIdMov, slot, rData);
+                // Save
+                lua_localSymbol *sym = acquireVariableFromExtensionsPtr((TString*)opcode->ptr, nowScope);
+                sym->located.second = slot;
                 break;
             }
             case l_b_o_c_FUN: {
-                qlog0._log2("FunctionGeneration:Start\n");
-                R->emitCall();
-                a->mov(x86::rdi, (uint64_t)cache.FuncPTR2);
-                a->mov(x86::rsi, (uint64_t)cache.SCOPE);
-                a->mov(x86::rdx, (uint64_t)true);
-                a->call((uint64_t)luaBundleFunction);
-                qlog0._log2("FunctionGeneration:End\n");
-                qlog0._log2("FunctionGeneration:SaveStart\n");
-                a->mov(x86::rbx, x86::rax); // Valid.
-                std::string r0_N = sGenStringLiteralRandom("FUNCTION");
-                R->createGR(r0_N);
-                x86::Gp uGp = _ASM__getPathToSelGp(cache.path->getData(), r0_N, ActualScope, true);
-                a->mov(x86::qword_ptr(uGp), x86::rbx);
-                qlog0._log2("FunctionGeneration:SaveEnd\n\n");
-                _LK = cache.OPCODE;
+                // Build function
+                x86::Gp r0 = cc.new_gp64();
+                x86::Gp r1 = cc.new_gp64();
+                x86::Gp r2 = cc.new_gp64();
+                x86::Gp ret = cc.new_gp64();
+                cc.mov(r0, opcode->FuncPTR2);
+                cc.mov(r1, opcode->SCOPE);
+                cc.mov(r2, true);
+                InvokeNode *bundleFunc;
+                cc.invoke(Out(bundleFunc), Imm(luaBundleFunction), FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
+                bundleFunc->set_arg(0, r0);
+                bundleFunc->set_arg(1, r1);
+                bundleFunc->set_arg(2, r2);
+                bundleFunc->set_ret(0, ret);
+                Operand path = _ASM__getPathToSelGp(opcode->path->getData(), r0, nowScope, true);
+                cc.emit(x86::Inst::kIdMov, path, ret);
                 break;
             }
             case l_b_o_c_CFN: {
-                _CLHASM__call(cache, ActualScope);
-                _LK = cache.OPCODE;
+                // Call function
+                std::vector<x86::Gp> args;
+                if (opcode->fixedaddr) {
+                    _ASM__constructArgsCall(&opcode->p, &args, nowScope);
+                    InvokeNode *node;
+                    cc.invoke(Out(node), Imm(lua_getPtr(*(uint64_t*)opcode->fixedaddr)), FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
+                    _ASM__bindArguments(args, node);
+                } else {
+                    if (opcode->ptr) {
+                        // Object call
+                        std::string objectName = *(std::string*)opcode->ptr;
+                        if (ObjectFuncIds.find(objectName) == ObjectFuncIds.end()) {
+                            m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, ("Invalid object name: "+objectName).c_str());
+                            m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Skipping object execution.");
+                            _ASM__doCrash(_lua_es_BadTyping);
+                        } else {
+                            auto *functions = &ObjectFuncIds.at(objectName);
+                            LuaLexFrame *frame = &opcode->LLF.at(0);
+                            if (frame->key == _L_PATH) {
+                                if (frame->addr->needToResolveAddr()) {
+                                    m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Needed to resolve address, but object execution denied.");
+                                    _ASM__doCrash(_lua_es_InvalidUsage);
+                                    break;
+                                }
+                                uint64_t fAddr = 0;
+                                std::string fName = std::string(opcode->LLF.at(0).addr->getBack()->_data.begin(), opcode->LLF.at(0).addr->getBack()->_data.end());
+                                try {
+                                    fAddr = functions->at(fName);
+                                } catch (std::out_of_range &e) {
+                                    m_LuaErrorHandler->reportWarning(_lua_es_NonFunction, 0, "Object's required function doesn't exist!");
+                                    _ASM__doCrash(_lua_es_UnknownDataIdx);
+                                    break;
+                                }
+                                LuaLexFrame SELF(_L_PATH);
+                                lua_AddrPath *path = new lua_AddrPath();
+                                path->assignNewAddr(std::vector<LuaLexFrame>{*opcode->LLF.at(0).addr->getBack()});
+                                path->getBack()->_LK = true;
+                                lua_Expression argsU = _CPP__insertToFirstPosition(std::vector<LuaLexFrame>{SELF}, &opcode->p);
+                                _ASM__constructArgsCall(&argsU, &args, nowScope);
+                                InvokeNode *oNode;
+                                cc.invoke(Out(oNode), Imm(fAddr), FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
+                                _ASM__bindArguments(args, oNode);
+                            } else {
+                                m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, "During object compile time: Not PATH frame");
+                                m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Skipping object execution.");
+                                _ASM__doCrash(_lua_es_BadTyping);
+                            }
+                        }
+                    } else {
+                        // Normal calls...
+                        x86::Gp addr = cc.new_gp64();
+                        asmjit::Operand rAddr = CLUA_EvalExprNReturn(&opcode->LLF, nowScope, {true, addr});
+                        _ASM__constructArgsCall(&opcode->p, &args, nowScope);
+                        InvokeNode *node;
+                        a->shl(rAddr.as<x86::Gp>(), 16);
+                        a->shr(rAddr.as<x86::Gp>(), 16);
+                        cc.invoke(Out(node), rAddr.as<x86::Gp>(), FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
+                        _ASM__bindArguments(args, node);
+                    }
+                }
                 break;
             }
             case l_b_o_c_RET: {
-                if (cache.ATR) {
-                    std::string name = "return"+sGenStringLiteralRandom("0");
-                    R->createGR(name, false, x86::rax);
-                    CLUA_EvalExprNReturn(&cache.LLF, ActualScope, std::pair<bool, std::string>(true, name), false);
-                    R->destroyGR(name);
-                    a->jmp(_ENDPOINT_NONXORRAX_);
+                if (opcode->ATR) {
+                    toRet = cc.new_gp64();
+                    CLUA_EvalExprNReturn(&opcode->LLF, nowScope, {true, toRet}, false);
+                    cc.jmp(end_noXor);
                 } else {
-                    a->jmp(_ENDPOINT_);
+                    cc.jmp(end);
                 }
-                break;
-            }
-            case l_b_o_c_VTN: { // Maybe its like this: local var0 = hallo["there"];
-                //OBSOLETE.
                 break;
             }
             case l_b_o_c_NOP: {
-                a->nop();
+                cc.nop();
                 break;
             }
             default: {
-                // Huh?
+                // Not handled..
             }
         }
-        pos++;
+        iterator++;
+        beforeOpcode = opcode;
     }
-    //Free those pointers.
-    _END_:
-    // Improve some memory allocs.
-    int32_t toAlloc = -1 * R->getBytesToAlloc();
-    if ((toAlloc & 0xF) == 0) {
-        toAlloc += 8;
-    }
-    BaseNode *node = a->first_node();
-    while (node) {
-        if (node->is_inst()) {
-            InstNode *IN = node->as<InstNode>();
-            if (IN->inst_id() == x86::Inst::kIdSub && IN->op_count() > 1 && IN->op(1).is_imm()) {
-                // Second test, do not override those sub instructions which should'nt be modified.
-                if (IN->op(0).as<Reg>() == x86::rsp) {
-                    IN->set_op(1, Imm(toAlloc));
-                }
-            }
-        }
-        node = node->next();
-    }
+    ENDSCRIPT:
     
-    prepareFinalCode(a);
+    cc.bind(end);
+    x86::Gp retGp = toRet != x86::noReg ? toRet : cc.new_gp64();
+    cc.xor_(retGp, retGp);
+    toRet = toRet == x86::noReg ? retGp : toRet;
+    cc.bind(end_noXor);
+    cc.ret(toRet);
     
-    a->bind(_ENDPOINT_);
-    a->xor_(x86::rax, x86::rax);
-    a->bind(_ENDPOINT_NONXORRAX_);
-    a->add(x86::rsp, toAlloc);
-    frontNlowerPushes(a, _CODE, false);
-    a->mov(x86::rsp, x86::rbp);
-    a->pop(x86::rbp);
-    a->ret();
-    
-    a->finalize();
+    cc.finalize();
     
     std::cout << "\033[1;33mAssembly Code:\033[0m \n" << qlog0.data() << "\n\033[1;33mSize: " << code.code_size() << "\033[0m" << std::endl;
     void *toalloc = nullptr;
@@ -2235,9 +1583,9 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *_CODE, lua_Scope *THREADRIPPE
     if (ERR != Error::kOk) {
         return nullptr;
     }
-    //K(new FuncArgs());
     return toalloc;
 }
+
 
 
 

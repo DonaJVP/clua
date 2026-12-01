@@ -12,6 +12,7 @@
 
 //BEGIN MURMUR32
 
+#include <asmjit/core/inst.h>
 #include <asmjit/x86/x86builder.h>
 #include <cstdint>
 #include <cstddef>
@@ -392,7 +393,7 @@ LuaLexFrame makeSingleTable(std::vector<LuaLexFrame> *vct, uint32_t *pos) {
 #include <asmjit/x86.h>
 #include <asmjit/host.h>
 using namespace asmjit;
-void _lua_Table__initializeAssembler(x86::Builder *ptr) {}
+void _lua_Table__initializeAssembler(x86::Compiler *ptr) {}
 
 _LUA_XMM_REGISTERS _CPP_getXMMfromASM(Reg rId) {
     if (!rId.is_vec128())
@@ -499,7 +500,7 @@ std::string UZ() {
  * _table.member0 = "modifiedData0"; -- No crash
  * _table.member2 = "modifiedData2"; -- Crashes (Non mutable table)
  */
-const std::string lua_genTable__Online(std::vector<LuaLexFrame> *vct, lua_Scope *scope, bool _constTable, lua_Table **tbl) {
+x86::Gp lua_genTable__Online(std::vector<LuaLexFrame> *vct, lua_Scope *scope, bool _constTable, lua_Table **tbl) {
     lua_Table *Table = new lua_Table(); // Save in 480.
     if (tbl != nullptr)
         *tbl = Table;
@@ -510,12 +511,9 @@ const std::string lua_genTable__Online(std::vector<LuaLexFrame> *vct, lua_Scope 
     Table->hmask = 0xFFF;
     Table->nodes = new Node[0xFFF];
     
-    std::string TNAME = "MainTable";
-    TNAME.append(std::to_string(cCounter02));
-    cCounter02++;
-    GeneralRegister *mainTable = R->createGR(TNAME);
+    x86::Gp mainTable = a->new_gp64();
+    a->mov(mainTable, (uint64_t)Table);
     
-    a->mov(S(TNAME), (uint64_t)Table);
     x86::Gp toRet = x86::r9;
     x86::Gp cacheRes = x86::noReg;
     uint32_t pos = 0; 
@@ -530,61 +528,49 @@ const std::string lua_genTable__Online(std::vector<LuaLexFrame> *vct, lua_Scope 
             frm = &vct->at(pos);
         } catch (std::out_of_range &e) {
             Table->_BOOL_constTable = _constTable;
-            return TNAME;
+            return mainTable;
         }
         if (frm->key == _L_DECLR_PLUS_DATA) { // Get their keyword and then proccess their data.
             if (frm->addr->needToResolveAddr()) {
                 m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, "Variables inside a table should not be resolveable but direct! -> ");
                 m_LuaErrorHandler->setFatal(true);
-                a->leave();
-                a->ret();
-                return TNAME;
+                _ASM__doCrash(_lua_es_BadVariableNamingMethod);
+                return mainTable;
             }
             keyword = returnCompiledString(frm->addr->getHeaderVarString());
             // Proceed to eval their data.
             if (frm->EXPR.size() == 0) {
                 m_LuaErrorHandler->reportError(_lua_es_UnknownErr, 0, "Expression size should be 1 or more, after '=' keyword");
                 m_LuaErrorHandler->setFatal(true);
-                a->leave();
-                a->ret();
+                _ASM__doCrash(_lua_es_TooSmallEntry);
+                return mainTable;
             }
-            auto [way, regRaw, regName] = CLUA_EvalExprNReturn(&frm->EXPR.at(0), scope, {false, ""}, false, false, {0, _L_NONE});
+            x86::Gp r2 = a->new_gp64();
+            asmjit::Operand res = CLUA_EvalExprNReturn(&frm->EXPR.at(0), scope, {true, r2}, false, false, {0, _L_NONE});
             std::string a0 = UZ();
-            R->createGR("rdi0"+TNAME+a0, false, x86::rdi);
-            R->createGR("rsi0"+TNAME+a0, false, x86::rsi);
-            R->createGR("rdx0"+TNAME+a0, false, x86::rdx);
-            if (way)
-                a->mov(x86::rdx, S(regName));
-            else
-                a->mov(x86::rdx, regRaw);
-            a->mov(x86::rdi, S(TNAME));
-            a->mov(x86::rsi, (uint64_t)keyword);
-            R->emitCall();
-            a->call((uint64_t)_F_ASM_NOTGUARANTEED_SETVALUE);
-            R->destroyGR("rdi0"+TNAME+a0);
-            R->destroyGR("rsi0"+TNAME+a0);
-            R->destroyGR("rdx0"+TNAME+a0);
-            if (way)
-                R->destroyGR(regName);
+            x86::Gp r1 = a->new_gp64();
+            a->mov(r1, keyword);
+            if (res.is_vec128())
+                a->movd(r2, x86::Vec::make_v128(res.id()));
+            auto sign = FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>();
+            InvokeNode *setValue;
+            a->invoke(Out(setValue), (uint64_t)_F_ASM_NOTGUARANTEED_SETVALUE, sign);
+            setValue->set_arg(0, mainTable);
+            setValue->set_arg(1, r1);
+            setValue->set_arg(0, r2);
         } else {
-            std::string a0 = UZ();
-            auto [way, regRaw, regName] = CLUA_EvalExprNReturn(vct, scope, {false, ""}, false, false, {&pos, _L_SEPARATOR});
-            R->createGR("rdi0"+TNAME+a0, false, x86::rdi);
-            R->createGR("rsi0"+TNAME+a0, false, x86::rsi);
-            R->createGR("rdx0"+TNAME+a0, false, x86::rdx);
-            a->mov(x86::rdi, S(TNAME));
-            if (way)
-                a->mov(x86::rsi, S(regName));
-            else
-                a->mov(x86::rsi, regRaw);
-            a->xor_(x86::rdx, x86::rdx);
-            R->emitCall();
-            a->call((uint64_t)_F_ASM_NOTGUARANTEED_SETVALUEARRAY);
-            R->destroyGR("rdi0"+TNAME+a0);
-            R->destroyGR("rsi0"+TNAME+a0);
-            R->destroyGR("rdx0"+TNAME+a0);
-            if (way)
-                R->destroyGR(regName);
+            x86::Gp dataReg = a->new_gp64();
+            asmjit::Operand res = CLUA_EvalExprNReturn(&frm->EXPR.at(0), scope, {true, dataReg}, false, false, {&pos, _L_SEPARATOR});
+            if (res.is_vec128())
+                a->movd(dataReg, x86::Vec::make_v128(res.id()));
+            auto sign = FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>();
+            InvokeNode *setValueARR;
+            x86::Gp empty = a->new_gp64();
+            a->xor_(empty, empty);
+            a->invoke(Out(setValueARR), (uint64_t)_F_ASM_NOTGUARANTEED_SETVALUEARRAY, sign);
+            setValueARR->set_arg(0, mainTable);
+            setValueARR->set_arg(1, dataReg);
+            setValueARR->set_arg(2, empty);
             pos--; // Jesus.
         }
         _lastData = frm->key;

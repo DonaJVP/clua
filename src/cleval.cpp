@@ -1,7 +1,11 @@
-#include "clregalloc.hpp"
+#include "cllex.hpp"
 #include "lua.hpp"
 #include "ltable.hpp"
+#include <asmjit/core/compiler.h>
+#include <asmjit/core/func.h>
+#include <asmjit/core/globals.h>
 #include <asmjit/core/inst.h>
+#include <asmjit/core/operand.h>
 #include <asmjit/x86/x86operand.h>
 #include "cljit.hpp"
 #include <cstddef>
@@ -26,34 +30,6 @@ static bool _xmmUsed = false;
 void nothing(x86::Assembler *a, _REGISTER_ *reg) {}
 void nothingX(x86::Assembler *a, _XREGISTER_ *reg) {}
 
-void initializeRegistersData(void *asmPtr) {
-    // Registers between r12 - r15 are banned to be used in a normal routime.
-    // General purpose registers.
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RAX, _REGISTER_{REG_RAX,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RSI, _REGISTER_{REG_RSI,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RCX, _REGISTER_{REG_RCX,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RDI, _REGISTER_{REG_RDI,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RDX, _REGISTER_{REG_RDX,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R10, _REGISTER_{REG_R10,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R11, _REGISTER_{REG_R11,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R12, _REGISTER_{REG_R12,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R13, _REGISTER_{REG_R13,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R14, _REGISTER_{REG_R14,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R15, _REGISTER_{REG_R15,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R8, _REGISTER_{REG_R8,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R9, _REGISTER_{REG_R9,0x0,0,0,LuaUnknown,_R_TRASHDATA,nothing}));
-    //lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R10, _REGISTER_{REG_R10,0x0,nullptr,LuaUnknown,_R_TRASHDATA}));
-    //lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_R11, _REGISTER_{REG_R11,0x0,nullptr,LuaUnknown,_R_TRASHDATA}));
-    //lua_Registers.insert(std::pair<greg_t, _REGISTER_>(REG_RBX, _REGISTER_{_R_TRASHDATA,REG_RBX,0x0,nullptr,LuaUnknown}));
-    // XMM registers
-    lua_RegistersXMM.insert(std::pair<_LUA_XMM_REGISTERS, _XREGISTER_>(xmm0, _XREGISTER_{0x0,xmm0,_R_TRASHDATA,0,nullptr,nothingX}));
-    lua_RegistersXMM.insert(std::pair<_LUA_XMM_REGISTERS, _XREGISTER_>(xmm1, _XREGISTER_{0x0,xmm1,_R_TRASHDATA,0,nullptr,nothingX}));
-    lua_RegistersXMM.insert(std::pair<_LUA_XMM_REGISTERS, _XREGISTER_>(xmm2, _XREGISTER_{0x0,xmm2,_R_TRASHDATA,0,nullptr,nothingX}));
-    lua_RegistersXMM.insert(std::pair<_LUA_XMM_REGISTERS, _XREGISTER_>(xmm3, _XREGISTER_{0x0,xmm3,_R_TRASHDATA,0,nullptr,nothingX}));
-    // Save assembler.
-    a = (x86::Builder*)asmPtr;
-}
-
 enum _LUATYPES_64BITS: uint64_t {
     L_ASM_Func = 0x0006000000000000ULL,
     L_ASM_Numb = 0x0009000000000000ULL,
@@ -69,58 +45,6 @@ enum _LUATYPES_64BITS: uint64_t {
 enum errCodes: uint8_t {
     notFunction = 0,
 };
-
-//GEM DETECTED
-
-greg_t _CPP_getRegisterFromASM(x86::Gp reg) {
-    if (reg == x86::rax) {
-        return REG_RAX;
-    } else if (reg == x86::rcx) {
-        return REG_RCX;
-    } else if (reg == x86::rdx) {
-        return REG_RDX;
-    } else if (reg == x86::rdi) {
-        return REG_RDI;
-    } else if (reg == x86::rsi) {
-        return REG_RSI;
-    } else if (reg == x86::r9) {
-        return REG_R9;
-    } else if (reg == x86::r8) {
-        return REG_R8;
-    } else if (reg == x86::r10) {
-        return REG_R10;
-    } else if (reg == x86::r11) {
-        return REG_R11;
-    }
-    return 0;
-}
-
-void _CPPH_setRegisterStatus(x86::Gp reg, _R_CONTENTS cnt) {
-    if (lua_Registers.find(_CPP_getRegisterFromASM(reg)) == lua_Registers.end()) 
-        return;
-    lua_Registers.at(_CPP_getRegisterFromASM(reg)).cntId = cnt;
-}
-
-void _CPP__turnRegistersAfterCall() {
-    lua_Registers.at(REG_RDI).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_RSI).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_RCX).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_RDX).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_RAX).cntId = _R_FUNC_RESULT;
-    lua_Registers.at(REG_R10).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_R11).cntId = _R_TRASHDATA;
-    //lua_Registers.at(REG_R12).cntId = _R_TRASHDATA;
-    //lua_Registers.at(REG_R13).cntId = _R_TRASHDATA;
-    //lua_Registers.at(REG_R14).cntId = _R_TRASHDATA;
-    //lua_Registers.at(REG_R15).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_R8).cntId = _R_TRASHDATA;
-    lua_Registers.at(REG_R9).cntId = _R_TRASHDATA;
-    // GUH
-    lua_RegistersXMM.at(xmm0).cntId = _R_TRASHDATA;
-    lua_RegistersXMM.at(xmm1).cntId = _R_TRASHDATA;
-    lua_RegistersXMM.at(xmm2).cntId = _R_TRASHDATA;
-    lua_RegistersXMM.at(xmm3).cntId = _R_TRASHDATA;
-}
 
 struct _Warning {
     uint64_t m0;
@@ -142,29 +66,6 @@ std::vector<std::vector<LuaLexFrame>> _CPP__insertToFirstPosition(std::vector<Lu
     return toC;
 }
 
-x86::Gp _CPP__getGeneralPurposeRegister(greg_t reg) {
-    switch (reg) {
-        case REG_RAX: {
-            return x86::rax;
-        }
-        case REG_RSI: {
-            return x86::rsi;
-        }
-        case REG_RCX: {
-            return x86::rcx;
-        }
-        case REG_RDI: {
-            return x86::rdi;
-        }
-        case REG_RDX: {
-            return x86::rdx;
-        }
-        case REG_R10: {
-            return x86::r10;
-        }
-    }
-    return x86::noReg;
-}
 
 void _ASM__crash(lua_ErrSignals errCode) {
     m_LuaErrorHandler->reportError(errCode, 0, "During execution: Not a function.");
@@ -181,46 +82,8 @@ void _ASM__movToReg(x86::Gp cR, x86::Gp b) {
     a->mov(cR, b);
 }
 
-void _ASM__untagReg(x86::Gp cR) {
-    greg_t _r = _CPP_getRegisterFromASM(cR);
-    if (_r != 0) {
-        lua_Registers.at(_r).cntId = _R_CLUATYPE_UNTAGGED;
-    }
-    a->mov(x86::r11, (uint64_t)PTR_MASK);
-    a->and_(cR, x86::r11);
-}
-
 void _ASM__insertNull(x86::Gp toGp) {
-    a->mov(toGp, 0);
-}
-
-x86::Gp _ASM__verifyRegisterIfType(_REGISTER_ *reg, LuaType T) {
-    if (reg->valType == T) {
-        return x86::noReg;
-    } else {
-        return x86::di; // meh.
-    }
-}
-
-void _ASM_CLBK__saveRcxRegisterIfModified() {
-    if (clogReg->cntId != _R_TRASHDATA) {
-        clogReg->cntId = _R_TRASHDATA;
-        // Save in stack.
-        clogReg->stackPtrBase = -40+stackRegCounter;
-        stackRegCounter -= 8;
-        a->mov(x86::qword_ptr(x86::rbp, clogReg->stackPtrBase), x86::rcx);
-    }
-}
-
-void _ASM_CLBK__saveFirstXMMregister() {
-    if (lua_RegistersXMM.at(xmm0).cntId != _R_TRASHDATA) {
-        lua_RegistersXMM.at(xmm0).cntId = _R_TRASHDATA;
-        // Save in stack.
-        lua_RegistersXMM.at(xmm0).stackPtrBase = -40+stackRegCounter;
-        stackRegCounter -= 8;
-        a->movd(x86::r8, x86::xmm0);
-        a->mov(x86::qword_ptr(x86::rbp, lua_RegistersXMM.at(xmm0).stackPtrBase), x86::r8);
-    }
+    a->xor_(toGp, toGp);
 }
 
 uint64_t _ASMH__makeCoolTypeCMPROR(LuaType type) {
@@ -229,108 +92,89 @@ uint64_t _ASMH__makeCoolTypeCMPROR(LuaType type) {
     return base;
 }
 
+Values __ASM_F_STRINGMANIPULATOR_CONCAT2(TString *a, TString *b) {
+    a = (TString*)((uintptr_t)a & PTR_MASK);
+    b = (TString*)((uintptr_t)b & PTR_MASK);
+    char *res = new char[a->len+b->len];
+    uint32_t final_res_len;
+    memcpy(res, a->data, a->len); // a->len == std::string(a).size()
+    final_res_len = a->len;
+    memcpy(&res[final_res_len], b->data, b->len);
+    final_res_len += b->len;
+    TString *OBJ = new TString();
+    OBJ->IDX = stringTable.size()+1;
+    OBJ->data = res;
+    OBJ->len = final_res_len;
+    stringTable[std::string(OBJ->data)] = *OBJ;
+    return lua_makeVar(OBJ, LuaString); //More portable usage.
+}
+
+void _ASM__concat(x86::Gp ret, x86::Gp string0, x86::Gp string1) {
+    auto sign = FuncSignature::build<uint64_t, uint64_t, uint64_t>();
+    InvokeNode *concat;
+    a->invoke(Out(concat), (uint64_t)__ASM_F_STRINGMANIPULATOR_CONCAT2, sign);
+    concat->set_arg(0, string0);
+    concat->set_arg(1, string1);
+    concat->set_ret(0, ret);
+}
+
 x86::Gp _ASM__cmpVarType(x86::Gp base, LuaType toType) {
     uint64_t tCMP = _ASMH__makeCoolTypeCMPROR(toType);
     uint64_t tCMP_ = 0xFFFF000000000000ULL;
-    GeneralRegister *t0 = R->createGR("000");
-    GeneralRegister *t1 = R->createGR("001");
-    a->mov(S("000"), base);
-    a->mov(S("001"), tCMP_);
-    a->and_(S("000"), S("001"));
-    a->mov(S("001"), tCMP);
-    a->cmp(S("000"), S("001"));
-    R->destroyGR(t0);
-    R->destroyGR(t1);
+    x86::Gp _t0 = a->new_gp64();
+    x86::Gp _t1 = a->new_gp64();
+    a->mov(_t0, base);
+    a->mov(_t1, (uint64_t)tCMP_);
+    a->and_(_t0, _t1);
+    a->mov(_t1, (uint64_t)tCMP);
+    a->cmp(_t0, _t1);
     return base;
 }
 
-void _ASM__getFromTableIndex(uint8_t mode, const std::string &regNameTable, uint64_t baseTable1, const std::string &regCounter, uint32_t regCounter0, const std::string &regNameRet, bool getPtr = false) {
+void _ASM__getFromTableIndex(uint8_t mode, x86::Gp regNameTable, uint64_t baseTable1, x86::Gp regCounter, uint32_t regCounter0, x86::Gp regNameRet, bool getPtr = false) {
     if (mode == 1) { // Registers based
         Label _of = a->new_label();
         Label _end = a->new_label();
-        GeneralRegister *helperTmpReg = R->createGR("_ASM__getFromTableIndex::multiplierReg");
-        GeneralRegister *raxReg = R->createGR("_ASM__getFromTableIndex::raxReg", false, x86::rax);
-        a->dec(S(regCounter));
-        a->mov(x86::r11, x86::qword_ptr(S(regNameTable), offsetof(lua_Table, used_on_amap)));
-        a->cmp(S(regCounter), x86::r11);
+        x86::Gp _toUse0 = a->new_gp64();
+        x86::Gp _toUse1 = a->new_gp64();
+        x86::Gp _toUse2 = a->new_gp64();
+        a->dec(regCounter);
+        a->mov(_toUse0, x86::qword_ptr(regNameTable, offsetof(lua_Table, used_on_amap)));
+        a->cmp(regCounter, _toUse0);
         a->jae(_of);
-        a->mov(x86::r11, x86::qword_ptr(S(regNameTable), offsetof(lua_Table, array)));
-        a->mov(S("_ASM__getFromTableIndex::multiplierReg"), 0x8);
-        a->movzx(S("_ASM__getFromTableIndex::raxReg"), S(regCounter));
-        a->mul(S("_ASM__getFromTableIndex::multiplierReg"));
+        a->mov(_toUse0, x86::qword_ptr(regNameTable, offsetof(lua_Table, array)));
+        a->shl(regCounter, 3);
         if (!getPtr)
-            a->mov(S(regNameRet), x86::qword_ptr(x86::r11, x86::rax));
+            a->mov(regNameRet, x86::qword_ptr(_toUse0, regCounter));
         else
-            a->lea(S(regNameRet), x86::qword_ptr(x86::r11, x86::rax));
+            a->lea(regNameRet, x86::qword_ptr(_toUse0, regCounter));
         a->jmp(_end);
         a->bind(_of);
-        a->mov(S(regNameRet), 0);
+        a->xor_(regNameRet, regNameRet);
         a->bind(_end);
     } else {
-        // meth.
         Label _of = a->new_label();
         Label _end = a->new_label();
-        a->movabs(x86::r10, baseTable1);
-        a->mov(x86::r8, regCounter0);
-        a->mov(x86::r11, x86::qword_ptr(x86::r10, offsetof(lua_Table, used_on_amap)));
-        a->cmp(x86::r8, x86::r11); // Inserted as an imm32
+        x86::Gp _table = a->new_gp64();
+        x86::Gp _counter = a->new_gp64();
+        x86::Gp _scrath = a->new_gp64();
+        a->movabs(_table, baseTable1); //r10
+        a->mov(_counter, regCounter0); //r8
+        a->mov(_scrath, x86::qword_ptr(_table, offsetof(lua_Table, used_on_amap))); //r11,r10
+        a->cmp(_counter, _scrath); // Inserted as an imm32 r8,r11
         a->jae(_of);
-        a->mov(x86::r11, x86::qword_ptr(S(regNameTable), offsetof(lua_Table, array)));
-        a->mov(x86::r10, regCounter0*8);
+        a->mov(_scrath, x86::qword_ptr(regNameTable, offsetof(lua_Table, array)));//r11,S(regNameTable)
+        a->mov(_table, regCounter0*8);//r10
         if (!getPtr)
-            a->mov(S(regNameRet), x86::qword_ptr(x86::r11, x86::r10));
+            a->mov(regNameRet, x86::qword_ptr(_scrath, _table)); //r11,r10
         else
-            a->lea(S(regNameRet), x86::qword_ptr(x86::r11, x86::r10));
+            a->lea(regNameRet, x86::qword_ptr(_scrath, _table)); //"
         a->jmp(_end);
         a->bind(_of);
-        a->mov(S(regNameRet), 0);
+        a->xor_(regNameRet, regNameRet);
         a->bind(_end);
     }
-}
-
-void _ASMH__doLuaNumberToInteger(x86::Gp reg) {
-    // FPU?
-    // Nope.
-    a->movd(x86::xmm0, reg);
-    a->cvttsd2si(reg, x86::xmm0);
-}
-
-_REGISTER_ *_ASM__callFunc(_REGISTER_ *reg) {
-    x86::Gp occupied_reg = _ASM__verifyRegisterIfType(reg, LuaFunction);
-    if (occupied_reg == x86::noReg) {
-        _ASM_CLBK__saveRcxRegisterIfModified();
-        a->call(_CPP__getGeneralPurposeRegister(reg->rID));
-        _CPP__turnRegistersAfterCall();
-    } else { // Must compare.
-        Label itIsFunc = a->new_label();
-        _ASM_CLBK__saveRcxRegisterIfModified();
-        _ASM__movToReg(x86::r10, _CPP__getGeneralPurposeRegister(reg->rID));
-        // Compare.
-        a->mov(x86::r11, (uint64_t)0x000F000000000000ULL);
-        a->and_(x86::r10, x86::r11);
-        a->mov(x86::r11, (uint64_t)L_ASM_Func);
-        a->cmp(x86::r10, x86::r11);
-        a->je(itIsFunc);
-        a->mov(x86::rdi, notFunction);
-        a->call((uint64_t)_ASM__crash);
-        a->bind(itIsFunc);
-        a->call(_CPP__getGeneralPurposeRegister(reg->rID));
-        _CPP__turnRegistersAfterCall();
-    }
-    return reg;
-}
-
-void _ASM__keyInstSaveVarOnEnv(x86::Gp varToSave) {
-    //greg_t _r = _CPP_getRegisterFromASM(varToSave);
-    // rcx is a register which can be used or use stack pos [40 - 128, 8+ allocations.]
-    clogReg = &lua_Registers.at(REG_RCX);
-    clogReg->cntId = _R_CLUATYPE_TAGGED;
-    _ASM_DEBUGGER_STOP();
-    _ASM__movToReg(x86::rcx, varToSave);
-}
-
-x86::Gp _ASMH__parseVarCacheRef(uint8_t r) {
-    return x86::Gp::make_r64(r);
+    // a->ud2();
 }
 
 static Node *alloc_node() {
@@ -378,15 +222,13 @@ void _ASM__GPR_Proc(x86::Gp p0, x86::Gp p1, _Lua_Lex_Keys op) {
             break;
         }
         case _L_SYNTAX_DIV: {
-            _ASM__movToReg(x86::rax, p1);
-            a->idiv(p0);
-            _ASM__movToReg(p0, x86::rax);
+            x86::Gp rem = a->new_gp64();
+            a->cdq(rem, p0);
+            a->div(rem, p0, p1);
             break;
         }
         case _L_SYNTAX_MUL: {
-            _ASM__movToReg(x86::rax, p1);
-            a->imul(p0);
-            _ASM__movToReg(p0, x86::rax);
+            a->imul(p0, p1);
             break;
         }
         default: {
@@ -396,8 +238,6 @@ void _ASM__GPR_Proc(x86::Gp p0, x86::Gp p1, _Lua_Lex_Keys op) {
     }
 }
 
-#include <iostream>
-
 static char* drt(uint8_t s, const char *t1, TString *k) {
     std::string h1 = std::string(k->data, k->len);
     char *map = (char*)malloc(s + k->len);
@@ -406,254 +246,76 @@ static char* drt(uint8_t s, const char *t1, TString *k) {
     return map;
 }
 
-extern "C" {
-    void __attribute__((naked)) _CPP_P_ASM_searchInTable() {
-        __asm__ (
-            ".intel_syntax noprefix\n\t"
-            
-            "xor eax, eax\n\t"
-            "inc eax\n\t"
-            
-            // CRITICAL: You must manually manage the exit.
-            // If the caller JUMPED here, you must JUMP back or use a manual ret/iret.
-            "ret\n\t" 
-            
-            ".att_syntax\n\t"
-        );
-    }
-}
-
 void _ASMH__rs_searchInTable(x86::Gp X, std::pair<bool, std::pair<x86::Gp, TString*>> key, x86::Gp toGp, bool pointer) {
-    
-    qlog0._log2("start::searchInTable\n", 21);
-    // DEBUG SECTION.
-    if (pointer)
-        qlog0._log2("#_SAVE_# for variable[");
+    // Labels
+    Label _notFound = a->new_label();
+    Label _found = a->new_label();
+    Label __loop = a->new_label();
+    Label __END__ = a->new_label();
+    Label _endLine = a->new_label();
+    x86::Gp slotNodes = a->new_gp64(); // ?RSI__SIT
+    x86::Gp keyContainer0 = a->new_gp64(); // kContainer__SIT
+    x86::Gp keyContainer1 = a->new_gp64(); // key__SIT
+    x86::Gp tstring = a->new_gp64(); // idk
+    x86::Gp rawKey;
+    if (key.first)
+        a->mov(keyContainer0, key.second.first);
     else
-        qlog0._log2("#_LOAD_# for variable[");
-    if (key.second.second != nullptr) {
-        qlog0._log2(key.second.second->data, key.second.second->len);
-        qlog0._log2("; ");
-        qlog0._log2(std::to_string(key.second.second->IDX).c_str());
-    } else {
-        qlog0._log2("<register>");
-    }
-    qlog0._log2("]\n");
-    Label _nf = a->new_label();
-    Label _f = a->new_label();
-    Label _loop = a->new_label();
-    //Label _insert = a->new_named_label("insert");
-    Label _end = a->new_label();
-    
-    GeneralRegister *slot_TMP0 = R->createGR("?RSI__SIT");
-    GeneralRegister *keyContainer = R->createGR("kContainer__SIT");
-    GeneralRegister *keyData = R->createGR("key__SIT");
-    GeneralRegister *IC__keyRawPointer = nullptr;
-    
-    // r8 = hash
-    if (key.first) {
-        a->mov(S("kContainer__SIT"), key.second.first);
-    } else {
-        a->mov(S("kContainer__SIT"), key.second.second->IDX);
-    }
-    
-    
-    //Adjustment.
-    //a->mov(x86::r11, x86::r8);
-    
-    if (!pointer)
-        a->mov(x86::rdi, x86::r8);
-    else {
-        IC__keyRawPointer = R->createGR("kRaw__SIT");
-        a->mov(S("kRaw__SIT"), (uint64_t)key.second.second);
-        a->mov(S("key__SIT"), x86::qword_ptr(S("kRaw__SIT")));
-    }
-    
-    
-    a->and_(S("kContainer__SIT"), x86::qword_ptr(X, offsetof(lua_Table, hmask)));
-    a->mov(S("?RSI__SIT"), x86::qword_ptr(X, offsetof(lua_Table, nodes)));
-    a->shl(S("kContainer__SIT"), 5);
-    //a->add(x86::rsi, x86::r8);
-    a->bind(_loop);
-    a->mov(x86::r11, x86::qword_ptr(S("?RSI__SIT"), x86::r8)); // r11 = nodes[r8]
-    a->test(x86::r11, x86::r11);
-    a->jz(_nf);
-    a->cmp(S("key__SIT"), x86::qword_ptr(x86::r11));
-    a->je(_f);
-    // next
-    a->add(S("kContainer__SIT"), offsetof(Node, next));
-    a->mov(S("kContainer__SIT"), x86::qword_ptr(S("?RSI__SIT"), x86::r8));
-    a->test(S("?RSI__SIT"), S("?RSI__SIT"));
-    a->jz(_nf);
-    // Modify rsi to handle each other object.
-    a->xor_(S("kContainer__SIT"), S("kContainer__SIT"));
-    a->jmp(_loop);
-    a->bind(_nf);
-    
+        a->mov(keyContainer0, key.second.second->IDX);
     if (!pointer) {
-        a->mov(toGp, 0);
-        a->jmp(_end);
+        a->mov(keyContainer1, keyContainer0);
     } else {
-        GeneralRegister *ARG0 = R->createGR("rsi00", false, x86::rsi);
-        GeneralRegister *ARG1 = R->createGR("rdi00", false, x86::rdi);
-        GeneralRegister *ARG2 = R->createGR("rdx00", false, x86::rdx);
-        a->mov(S("rsi00"), S("key__SIT"));
-        a->mov(S("rdi00"), X);
-        a->xor_(S("rdx00"), S("rdx00"));
-        R->emitCall();
-        R->destroyGR("rsi00");
-        R->destroyGR("rdi00");
-        R->destroyGR("rdx00");
-        a->call((uint64_t)_F_ASM_NOTGUARANTEED_SETVALUE);
-        a->mov(toGp, x86::rax);
-        a->jmp(_end);
+        rawKey = a->new_gp64();
+        a->mov(rawKey, (uint64_t)key.second.second);
+        a->mov(keyContainer1, x86::qword_ptr(rawKey));
     }
-    // =========================
-    // FOUND
-    // =========================
-    a->bind(_f);
-    if (!pointer) {
-        a->add(S("kContainer__SIT"), offsetof(Node, val));
-        a->mov(toGp, x86::qword_ptr(S("kContainer__SIT"), S("kContainer__SIT")));
-    } else {
-        a->add(S("kContainer__SIT"), offsetof(Node, val));
-        a->lea(toGp, x86::qword_ptr(S("kContainer__SIT"), S("kContainer__SIT")));
-    }
-    //endzone:
-    a->bind(_end);
-    qlog0._log2("end::searchInTable\n", 19);
-    // DEBUG SECTION.
-    if (pointer)
-        qlog0._log2("END; #_SAVE_# for variable[");
-    else
-        qlog0._log2("END; #_LOAD_# for variable[");
-    if (key.second.second != nullptr) {
-        qlog0._log2(key.second.second->data, key.second.second->len);
-    } else {
-        qlog0._log2("<register>");
-    }
-    qlog0._log2("]\n");
-    // Clear registers..
-    R->destroyGR(slot_TMP0);
-    R->destroyGR(keyContainer);
-    R->destroyGR(keyData);
-    if (IC__keyRawPointer != nullptr)
-        R->destroyGR(IC__keyRawPointer);
     
+    a->and_(keyContainer0, x86::qword_ptr(X, offsetof(lua_Table, hmask)));
+    a->shl(keyContainer0, 5);
+    a->mov(slotNodes, x86::qword_ptr(X, offsetof(lua_Table, nodes)));
+    
+    a->bind(__loop);
+    a->mov(tstring, x86::qword_ptr(slotNodes, keyContainer0)); // void *tstring = (void*)&slotNodes[keyContainer0 + offsetof(TString, IDX)];
+    a->test(tstring, tstring);
+    a->jz(_notFound);
+    a->cmp(keyContainer1, x86::qword_ptr(tstring));
+    a->je(_found);
+    a->add(keyContainer0, offsetof(Node, next));
+    a->mov(keyContainer0, x86::qword_ptr(slotNodes, keyContainer0));
+    a->test(keyContainer0, keyContainer0);
+    a->jz(_notFound);
+    a->xor_(keyContainer0, keyContainer0);
+    a->jmp(__loop);
+    a->bind(_notFound);
+    if (pointer) {
+        auto sign = FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>();
+        x86::Gp rdi = a->new_gp64();
+        x86::Gp rsi = a->new_gp64();
+        x86::Gp rdx = a->new_gp64();
+        a->mov(rdi, X);
+        a->mov(rsi, rawKey);
+        a->xor_(rdx, rdx);
+        InvokeNode *setValueFunc;
+        a->invoke(Out(setValueFunc), (uint64_t)_F_ASM_NOTGUARANTEED_SETVALUE, sign);
+        setValueFunc->set_arg(0, rdi);
+        setValueFunc->set_arg(1, rsi);
+        setValueFunc->set_arg(2, rdx);
+        setValueFunc->set_ret(0, toGp);
+        a->jmp(__END__);
+    } else {
+        a->xor_(toGp, toGp);
+        a->jmp(__END__);
+    }
+    a->bind(_found);
+    a->add(keyContainer0, offsetof(Node, val));
+    a->emit(pointer ? x86::Inst::kIdLea : x86::Inst::kIdMov, toGp, x86::qword_ptr(slotNodes, keyContainer0));
+    a->bind(__END__);
 }
 
-void _ASMH__rs_searchInTable(const std::string &kT_ST, std::pair<bool, std::pair<x86::Gp, TString*>> key, const std::string &toGp, bool pointer) {
-    qlog0._log2("start::searchInTable\n", 21);
-    // DEBUG SECTION.
-    if (pointer)
-        qlog0._log2("#_SAVE_# for variable[");
-    else
-        qlog0._log2("#_LOAD_# for variable[");
-    if (key.second.second != nullptr) {
-        qlog0._log2(key.second.second->data, key.second.second->len);
-        qlog0._log2("; ");
-        qlog0._log2(std::to_string(key.second.second->IDX).c_str());
-    } else {
-        qlog0._log2("<register>");
-    }
-    qlog0._log2("]\n");
-    Label _nf = a->new_label();
-    Label _f = a->new_label();
-    Label _loop = a->new_label();
-    //Label _insert = a->new_named_label("insert");
-    Label _end = a->new_label();
-    
-    GeneralRegister *slot_TMP0 = R->createGR("?RSI__SIT");
-    GeneralRegister *keyContainer = R->createGR("kContainer__SIT");
-    GeneralRegister *keyData = R->createGR("key__SIT");
-    GeneralRegister *IC__keyRawPointer = nullptr;
-    
-    // r8 = hash
-    if (key.first) {
-        a->mov(S("kContainer__SIT"), key.second.first);
-    } else {
-        a->mov(S("kContainer__SIT"), key.second.second->IDX);
-    }
-    
-    if (!pointer) {
-        a->mov(S("key__SIT"), S("kContainer__SIT"));
-    } else {
-        IC__keyRawPointer = R->createGR("kRaw__SIT");
-        a->mov(S("kRaw__SIT"), (uint64_t)key.second.second);
-        a->mov(S("key__SIT"), x86::qword_ptr(S("kRaw__SIT")));
-    }
-    
-    a->and_(S("kContainer__SIT"), x86::qword_ptr(S(kT_ST), offsetof(lua_Table, hmask)));
-    a->mov(S("?RSI__SIT"), x86::qword_ptr(S(kT_ST), offsetof(lua_Table, nodes)));
-    a->shl(S("kContainer__SIT"), 5);
-    //a->add(x86::rsi, x86::r8);
-    a->bind(_loop);
-    a->mov(x86::r11, x86::qword_ptr(S("?RSI__SIT"), S("kContainer__SIT"))); // r11 = nodes[r8]
-    a->test(x86::r11, x86::r11);
-    a->jz(_nf);
-    a->cmp(S("key__SIT"), x86::qword_ptr(x86::r11));
-    a->je(_f);
-    // next
-    a->add(S("kContainer__SIT"), offsetof(Node, next));
-    a->mov(S("kContainer__SIT"), x86::qword_ptr(S("?RSI__SIT"), S("kContainer__SIT")));
-    a->test(S("?RSI__SIT"), S("?RSI__SIT"));
-    a->jz(_nf);
-    // Modify rsi to handle each other object.
-    a->xor_(S("kContainer__SIT"), S("kContainer__SIT"));
-    a->jmp(_loop);
-    a->bind(_nf);
-    
-    if (!pointer) {
-        a->mov(SX(toGp), 0);
-        a->jmp(_end);
-    } else {
-        GeneralRegister *ARG0 = R->createGR("rsi00", false, x86::rsi);
-        GeneralRegister *ARG1 = R->createGR("rdi00", false, x86::rdi);
-        GeneralRegister *ARG2 = R->createGR("rdx00", false, x86::rdx);
-        a->mov(S("rsi00"), S("kRaw__SIT"));
-        R->destroyGR("kRaw__SIT");
-        IC__keyRawPointer = nullptr;
-        a->mov(S("rdi00"), S(kT_ST));
-        a->xor_(S("rdx00"), S("rdx00"));
-        R->emitCall();
-        a->call((uint64_t)_F_ASM_NOTGUARANTEED_SETVALUE);
-        R->destroyGR("rsi00", true);
-        R->destroyGR("rdi00", true);
-        R->destroyGR("rdx00", true);
-        a->mov(SX(toGp), x86::rax);
-        a->jmp(_end);
-    }
-    // =========================
-    // FOUND
-    // =========================
-    a->bind(_f);
-    if (!pointer) {
-        a->add(S("kContainer__SIT"), offsetof(Node, val));
-        a->mov(SX(toGp), x86::qword_ptr(S("?RSI__SIT"), S("kContainer__SIT")));
-    } else {
-        a->add(S("kContainer__SIT"), offsetof(Node, val));
-        a->lea(SX(toGp), x86::qword_ptr(S("?RSI__SIT"), S("kContainer__SIT")));
-    }
-    //endzone:
-    a->bind(_end);
-    qlog0._log2("]\n");
-    // Clear registers..
-    R->destroyGR("?RSI__SIT");
-    R->destroyGR("kContainer__SIT");
-    R->destroyGR("key__SIT");
-    if (IC__keyRawPointer != nullptr)
-        R->destroyGR("kRaw__SIT");
-}
-
-uint64_t _CLEVAL_ASM_GCFNG = 0;
-
-void _ASM__getContentsFromMGENERAL(TString *key, const std::string &toGp, bool modify = false) {
-    std::string rName = "tablePointer"+std::to_string(_CLEVAL_ASM_GCFNG);
-    GeneralRegister *tblPtr = R->createGR(rName);
-    _CLEVAL_ASM_GCFNG++;
-    a->movabs(S(rName), (uint64_t)m_General);
-    _ASMH__rs_searchInTable(rName, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, key)), toGp, modify);
-    R->destroyGR(rName);
+void _ASM__getContentsFromMGENERAL(TString *key, x86::Gp toGp, bool modify = false) {;
+    x86::Gp tblPtr = a->new_gp64();
+    a->mov(tblPtr, (uint64_t)m_General);
+    _ASMH__rs_searchInTable(tblPtr, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, key)), toGp, modify);
 }
 
 /*
@@ -663,67 +325,65 @@ void _ASM__getContentsFromMGENERAL(TString *key, const std::string &toGp, bool m
  * 2 = Needed direct pointer access
  */
 
+std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rScope) {
+    lua_Scope *scope = rScope;
+    std::string symSTR = std::string(sym->data, sym->len);
+    SymbolTable *symTable = &scope->symbols;
+    _CNT_:
+    if (symTable)
+        for (auto &i: *symTable) {
+            if (i.second.id == symSTR) {
+                return &i.second.located;
+            }
+        }
+    else
+        return new std::pair<x86::Gp, x86::Mem>({x86::Gp(x86::cx), x86::Mem()});
+    symTable = scope->rSCOPE ? &scope->rSCOPE->symbols : nullptr;
+    scope = scope->rSCOPE;
+    goto _CNT_;
+}
 
 // first=Register, second=High performance local register used
-std::pair<x86::Gp, bool> _ASM__searchSymbolToUse(const std::string &toGp, TString *sym, lua_Scope *actScope, uint32_t toModify) {
+std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua_Scope *actScope, uint32_t toModify) {
+    //NOTE: Maybe replace x86::Gp with a asmjit::Operand argument for memory addresses
     std::string symSTR = std::string(sym->data, sym->len);
-    if (LA->existsSymbolBetweenNow(symSTR)) {
-        Operand ADR = LA->getSym(symSTR);
-        if (ADR.is_mem())
-            a->emit(toModify ? x86::Inst::kIdLea : x86::Inst::kIdMov, SX(toGp), ADR);
-        return {ADR.is_mem() ? SX(toGp) : ADR.as<x86::Gp>(), !ADR.is_mem()};
-    } else {
+    auto *HSV = _getActiveVariableInfo(sym, actScope);
+    if (HSV->first == x86::cx) { //TODO: Search for another!
+        delete HSV;
         _ASM__getContentsFromMGENERAL(sym, toGp, toModify);
-        return {SX(toGp), false};
-    }
-}
-
-/*
- * case 9: {
- *   // Uhhuh.
- *   a->lea(x86::rsi, x86::qword_ptr(x86::rbp, -496));
- *   a->mov(x86::rdi, x86::qword_ptr(x86::rdi, var.slot));
- *   break;
- } *
- */
-
-Values __ASM_F_STRINGMANIPULATOR_CONCAT2(TString *a, TString *b) {
-    //TString *a, TString *b
-    //TString *a = returnIndexOfStringPTR(_a);
-    //TString *b = returnIndexOfStringPTR(_b);
-    //TString *a = (TString*)lua_getPtr(*a0);
-    //TString *b = (TString*)lua_getPtr(*b0);
-    char *res = new char[a->len+b->len];
-    uint32_t final_res_len;
-    memcpy(res, a->data, a->len); // a->len == std::string(a).size()
-    final_res_len = a->len;
-    memcpy(&res[final_res_len], b->data, b->len);
-    final_res_len += b->len;
-    TString *OBJ = new TString();
-    OBJ->IDX = stringTable.size()+1;
-    OBJ->data = res;
-    OBJ->len = final_res_len;
-    stringTable[std::string(OBJ->data)] = *OBJ;
-    return lua_makeVar(OBJ, LuaString); //More portable usage.
-}
-
-void _ASM__crashT() {
-    a->call((uint64_t)abort);
-}
-
-void _CPP__setcntId(Reg id, _R_CONTENTS rQ) {
-    if (id.is_vec128()) {
-        lua_RegistersXMM.at(_CPP_getXMMfromASM(id)).cntId = rQ;
+        Operand toRet = toGp;
+        if (toModify) {
+            x86::Mem x;
+            x.set_base(toGp);
+            toRet = x;
+        }
+        return {toRet, true};
     } else {
-        lua_Registers.at(_CPP_getRegisterFromASM(x86::Gp::make_r64(id.id()))).cntId = rQ;
+        // Are HSV...
+        // Impossible anyways if that are out of our range.
+        // toModify bool will be ignored in this case.
+        Operand x;
+        if (HSV->first != x86::noReg) {
+            x = HSV->first;
+        } else if (HSV->second.has_base())
+            x = HSV->second;
+        else
+            x = Imm(0);
+        return {x, false};
     }
 }
-_R_CONTENTS _CPP__getcntId(Reg id) {
-    if (id.is_vec128()) {
-        return lua_RegistersXMM.at(_CPP_getXMMfromASM(id)).cntId;
-    } else {
-        return lua_Registers.at(_CPP_getRegisterFromASM(x86::Gp::make_r64(id.id()))).cntId;
-    }
+
+void _ASM__doCrash(uint64_t x) {
+    x86::Gp iRet = a->new_gp64();
+    a->xor_(iRet, iRet);
+    a->mov(iRet, x);
+    a->ud2();
+    /*auto sign = FuncSignature::build<void, uint64_t>();
+    x86::Gp arg0 = a->new_gp64();
+    a->mov(arg0, (uint64_t)x);
+    InvokeNode *crh;
+    a->invoke(Out(crh), (uint64_t)_ASM__crash, sign);
+    crh->set_arg(0, arg0);*/
 }
 
 bool _CPP__existsMoreOnWay(std::vector<LuaLexFrame> *vct, uint32_t pos) {
@@ -739,27 +399,6 @@ bool _CPP__existsMoreOnWay(std::vector<LuaLexFrame> *vct, uint32_t pos) {
     return true;
 }
 
-x86::Vec _CPP__getVecRegister(_LUA_XMM_REGISTERS xmm) {
-    switch (xmm) {
-        case xmm0: {
-            return x86::xmm0;
-        }
-        case xmm1: {
-            return x86::xmm1;
-        }
-        case xmm2: {
-            return x86::xmm2;
-        }
-        case xmm3: {
-            return x86::xmm3;
-        }
-        case xmmU: {
-            return x86::xmm10;
-        }
-    }
-    return x86::xmm0;
-}
-
 x86::Gp _ASM__runOpCode__checkArithmeticRegister__tInteger(x86::Gp reg) {
     Label _B_isInteger = a->new_label();
     Label _B_crashZone = a->new_label();
@@ -767,17 +406,25 @@ x86::Gp _ASM__runOpCode__checkArithmeticRegister__tInteger(x86::Gp reg) {
     a->je(_B_isInteger);
     _ASM__cmpVarType(reg, LuaNumber);
     a->jne(_B_crashZone);
-    a->movd(x86::xmm0, reg);
-    a->cvttsd2si(reg, x86::xmm0);
+    x86::Vec NN = a->new_vec128();
+    a->movq(NN, reg);
+    a->cvttsd2si(reg, NN);
     a->jmp(_B_isInteger);
     a->bind(_B_crashZone);
-    a->mov(x86::rdi, _lua_es_InvalidType);
-    a->call((uint64_t)_ASM__crash);
+    _ASM__doCrash(_lua_es_InvalidType);
     a->bind(_B_isInteger);
     return reg;
 }
 
+void _ASM__unmaskReg(x86::Gp x) {
+    a->shl(x, 16);
+    a->shr(x, 16);
+}
+
 Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, bool check1 = true) {
+    // for now, no.
+    check0 = false;
+    check1 = false;
     // Opcode should had info about which subtype should it be...
     uint64_t opcode = rawOpcode & 0x00000000000000FFULL;
     uint64_t mode = (rawOpcode >> 4) & 0x00000000000000FFULL;
@@ -790,7 +437,7 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
             x86::Vec x1;
             if (op0r.is_gp64()) {
                 // Transform.
-                x0 = x86::xmm0;
+                x0 = a->new_vec128();
                 x86::Gp op0 = x86::Gp::make_r64(op0r.id());
                 if (check1) {
                     Label _isNumber = a->new_label();
@@ -800,23 +447,20 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
                     // If not, transform it.
                     _ASM__cmpVarType(op0, LuaInteger);
                     a->jne(_iCrash);
-                    GeneralRegister *tmp0 = R->createGR("_ASM__runOpCode::tmpValue");
-                    _ASM__movToReg(S("_ASM__runOpCode::tmpValue"), op0);
-                    a->mov(x86::r11, (uint64_t)0x0000FFFFFFFFFFFFULL);
-                    a->and_(S("_ASM__runOpCode::tmpValue"), x86::r11); // Remember r11 is a scratchpad
-                    a->cvtsi2sd(x0, S("_ASM__runOpCode::tmpValue"));
-                    R->destroyGR(tmp0);
+                    _ASM__unmaskReg(op0);
+                    a->cvtsi2sd(x0, op0);
                     a->jmp(_isNumber);
                     a->bind(_iCrash);
-                    a->mov(x86::rdi, _lua_es_InvalidType);
-                    a->call((uint64_t)_ASM__crash);
+                    _ASM__doCrash(_lua_es_InvalidType);
                     a->bind(_isNumber);
+                } else {
+                    a->movq(x0, op0);
                 }
             } else {
                 x0 = x86::Vec::make_v128(op0r.id());
             }
             if (op1r.is_gp64()) {
-                x1 = x86::xmm1;
+                x1 = a->new_vec128();
                 x86::Gp op1 = x86::Gp::make_r64(op1r.id());
                 if (check1) {
                     Label _isNumber = a->new_label();
@@ -826,23 +470,18 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
                     // If not, transform it.
                     _ASM__cmpVarType(op1, LuaInteger);
                     a->jne(_iCrash);
-                    GeneralRegister *tmp0 = R->createGR("_ASM__runOpCode::tmpValue0");
-                    _ASM__movToReg(S("_ASM__runOpCode::tmpValue0"), op1);
-                    a->mov(x86::r11, (uint64_t)0x0000FFFFFFFFFFFFULL);
-                    a->and_(S("_ASM__runOpCode::tmpValue0"), x86::r11);
-                    a->cvtsi2sd(x1, S("_ASM__runOpCode::tmpValue0"));
-                    R->destroyGR(tmp0);
+                    _ASM__unmaskReg(op1);
+                    a->cvtsi2sd(x1, op1);
                     a->jmp(_isNumber);
                     a->bind(_iCrash);
-                    a->mov(x86::rdi, _lua_es_InvalidType);
-                    a->call((uint64_t)_ASM__crash);
+                    _ASM__doCrash(_lua_es_InvalidType);
                     a->bind(_isNumber);
+                } else {
+                    a->movq(x1, op1);
                 }
             } else {
                 x1 = x86::Vec::make_v128(op1r.id());
             }
-            //x86::Vec x0 = x86::Vec::make_v128(op0r.id());
-            //x86::Vec x1 = x86::Vec::make_v128(op1r.id());
             _ASM__vectorialProc(x0, x1, static_cast<_Lua_Lex_Keys>(opcode));
             return x0;
         } else {
@@ -854,7 +493,7 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
                 _ASM__runOpCode__checkArithmeticRegister__tInteger(op1);
             _ASM__GPR_Proc(op0, op1, static_cast<_Lua_Lex_Keys>(opcode));
         }
-        return x86::Gp::make_r64(op0r.id());
+        return op0r;
     } else if (oQ == 15 || oQ == 21) {
         x86::Gp op0 = x86::Gp::make_r64(op0r.id());
         x86::Gp op1 = x86::Gp::make_r64(op1r.id());
@@ -877,71 +516,36 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
     } else if (oQ > 28 && oQ < 34) { // STR/BOOL
         x86::Gp op0 = x86::Gp::make_r64(op0r.id());
         x86::Gp op1 = x86::Gp::make_r64(op1r.id());
-        GeneralRegister *scratchPad0 = R->createGR("_ASM__runOpCode::scrathpad0");
+        x86::Gp scratch0 = a->new_gp64();
         switch (opcode) {
             // Boolean cases.
             case _L_EQUALS: {
                 a->cmp(op0, op1);
                 a->setz(op0);
-                R->destroyGR(scratchPad0);
                 return op0;
             }
             case _L_EQUALS_OR_MORE: {
                 a->cmp(op0, op1);
                 a->setc(op0);
-                R->destroyGR(scratchPad0);
                 return op0;
             }
             case _L_EQUALS_OR_MINUS: {
-                a->xor_(S("_ASM__runOpCode::scrathpad0"), S("_ASM__runOpCode::scrathpad0"));
+                a->xor_(scratch0, scratch0);
                 a->cmp(op0, op1);
-                a->setc(S("_ASM__runOpCode::scrathpad0"));
+                a->setc(scratch0);
                 a->setz(op0);
-                a->or_(op0, S("_ASM__runOpCode::scrathpad0"));
-                R->destroyGR(scratchPad0);
+                a->or_(op0, scratch0);
                 return op0;
             }
             case _L_DOESNT_EQUALS: {
                 a->cmp(op0, op1);
                 a->setz(op0);
                 a->not_(op0);
-                R->destroyGR(scratchPad0);
                 return op0;
             }
             // String cases
             case _L_CONCAT: {
-                R->destroyGR(scratchPad0); // Not needed, at least, for now.
-                // Concat requires external calling..
-                qlog0._log2("start::concat()\n", 16);
-                Label noString;
-                //Label end = a->new_label();
-                
-                //GeneralRegister *op_0 = R->createGR("op0");
-                //GeneralRegister *op_1 = R->createGR("op1");
-                
-                //_ASM__movToReg(SX("op1"), op1);
-                //_ASM__movToReg(SX("op0"), op0);
-                // Unmask
-                a->mov(x86::r11, (uint64_t)0x0000FFFFFFFFFFFFULL);
-                a->and_(op0, x86::r11);
-                a->and_(op1, x86::r11);
-                
-                a->mov(T(R->createGR("rdi", false, x86::rdi)), op0);
-                a->mov(T(R->createGR("rsi", false, x86::rsi)), op1);
-                
-                R->emitCall();
-                a->call((uint64_t)__ASM_F_STRINGMANIPULATOR_CONCAT2);
-                R->destroyGR("rdi", true);
-                R->destroyGR("rsi", true);
-                //a->jmp(end);
-                //if (check0)
-                //    a->bind(noString);
-                //a->mov(x86::rax, 0);
-                //a->bind(end);
-                qlog0._log2("end::concat()\n", 14);
-                //R->destroyGR(op_0);
-                //R->destroyGR(op_1);
-                a->mov(op0, x86::rax);
+                _ASM__concat(op0, op0, op1);
                 return x86::Gp::make_r64(op0r.id());
             }
             default: {
@@ -953,6 +557,84 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
     }
     return x86::Gp::make_r64(op0r.id());
 }
+
+void _ASM__constructArgsCall(std::vector<std::vector<LuaLexFrame>> *expr, std::vector<x86::Gp> *gps, lua_Scope *scope) {
+    uint64_t argCounter = 0;
+    x86::Mem argStack;
+    x86::Gp argPtr;
+    if (expr->size() > 0) {
+        if (expr->size() > 2) {
+            argStack = a->new_stack((expr->size() - 2)*8, 8);
+            argPtr = a->new_gp_ptr();
+        }
+        for (std::vector<LuaLexFrame> &arg: *expr) {
+            if (argCounter < 2) {
+                if (arg.size() == 0)
+                    continue;
+                if (arg.at(0).key == _L_OVERALLTYPECHECKER) {
+                    // Should be ignored as well.
+                    continue;
+                } else {
+                    x86::Gp res = a->new_gp64();
+                    asmjit::Operand resForArg = CLUA_EvalExprNReturn(&arg, scope, {false, res}, false, false);
+                    if (resForArg.is_vec128())
+                        a->movq(res, x86::Vec::make_v128(resForArg.id()));
+                    else {
+                        if (res.is_gp64()) {
+                            res = resForArg.as<x86::Gp>();
+                        } else {
+                            a->emit(x86::Inst::kIdMov, res, resForArg);
+                        }
+                    }
+                    //node->set_arg(argCounter, res);
+                    gps->push_back(res);
+                }
+            } else {
+                // Load it into memory
+                x86::Gp res = a->new_gp64();
+                asmjit::Operand resForArg = CLUA_EvalExprNReturn(&arg, scope, {true, res}, false, false);
+                if (resForArg.is_vec128())
+                    a->movq(res, x86::Vec::make_v128(resForArg.id()));
+                else {
+                    if (res.is_gp64()) {
+                        res = resForArg.as<x86::Gp>();
+                    } else {
+                        a->emit(x86::Inst::kIdMov, res, resForArg);
+                    }
+                }
+                x86::Mem argIdx(argStack);
+                argIdx.set_index(argPtr);
+                argIdx.set_size(8);
+                a->mov(argIdx, res);
+                a->inc(argPtr);
+            }
+            argCounter++;
+        }
+        if (expr->size() > 2) {
+            // Set third array..
+            x86::Gp argArray = a->new_gp_ptr();
+            a->lea(argArray, argStack);
+            gps->push_back(argArray);
+            //node->set_arg(2, argArray);
+        }
+    }
+}
+
+void _ASM__bindArguments(std::vector<x86::Gp> gprs, InvokeNode *node) {
+    uint64_t i = 0;
+    x86::Gp gp;
+    while (true) {
+        try {
+            gp = gprs.at(i);
+        } catch (std::out_of_range &e) {
+            break;
+        }
+        node->set_arg(i, gp);
+        i++;
+    }
+}
+
+
 
 std::pair<bool, uint8_t> _CPP__emittedAnyOpcode(_Lua_Lex_Keys c) {
     int oQ = static_cast<int>(c);
@@ -968,20 +650,6 @@ std::pair<bool, uint8_t> _CPP__emittedAnyOpcode(_Lua_Lex_Keys c) {
     return {false, 0};
 }
 
-void _ASMH__CRH(lua_ErrSignals signal, uint64_t symDlog) {
-    m_LuaErrorHandler->reportError(signal, symDlog, "");
-}
-
-void _ASM_crashINSTR(lua_ErrSignals signal, uint64_t symDlog = 0) {
-    a->mov(x86::rdi, signal);
-    a->mov(x86::rsi, symDlog);
-    a->call((uint64_t)_ASMH__CRH);
-    a->leave();
-    a->ret();
-}
-
-//x86::Gp CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *scope, std::pair<bool, x86::Gp> saveSpecificallyTo, bool getPointerInsteadofRawD = false);
-
 bool _areThereNextValuesToGet(std::vector<LuaLexFrame> *vct, uint64_t pos) {
     try {
         LuaLexFrame &thing = vct->at(pos+1);
@@ -991,88 +659,53 @@ bool _areThereNextValuesToGet(std::vector<LuaLexFrame> *vct, uint64_t pos) {
     }
 }
 
-x86::Gp _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, const std::string &RN, lua_Scope *aSCP, bool pointer, bool preservRegister, bool shutCheck) {
+asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, lua_Scope *aSCP, bool pointer, bool preservRegister, bool shutCheck) {
+    //TODO: Replace x86::Gp to asmjit::Operand for memory address support
     bool gotFirst = false;
     bool continuity = false;
     LuaLexFrame *actual = nullptr;
-    uint64_t pos = 0;
-    
-    uint64_t superMode = 0;
-    
-    bool highSpeedValue = false;
-    x86::Gp HSV_register = x86::noReg;
+    uint64_t pos = 0;    
+    uint64_t superMode = 0; // How we should interpret the value for expr brkt
+    x86::Gp toRet = RN;
+    bool neededUnmask = false;
     
     while (true) {
         try {
             actual = &vct->at(pos);
         } catch (std::out_of_range &e) {
-            R->pushToKnownRegister(RN);
-            return S(RN);
+            return toRet;
         }
         switch (actual->key) {
             case _L_VARNAME: {
                 if (!gotFirst) {
-                    std::pair<x86::Gp, bool> res = _ASM__searchSymbolToUse(RN, (TString*)actual->a, aSCP, pointer && !_areThereNextValuesToGet(vct, pos)); //for func args pointer should be false.
-                    if (res.second) {
-                        if (res.first.id() < 12) { // Do not overwrite
-                            _ASM__movToReg(S(RN), res.first);
-                        } else {
-                            if (!pointer) {
-                                if (!preservRegister) {
-                                    _ASM__movToReg(S(RN), res.first);
-                                } else {
-                                    _ASM__movToReg(res.first, res.first); // Useless call but good.
-                                    highSpeedValue = true;
-                                    HSV_register = res.first;
-                                }
-                            }
-                        }
-                    }
+                    std::pair<Operand, bool> res = _ASM__searchSymbolToUse(RN, (TString*)actual->a, aSCP, pointer && !_areThereNextValuesToGet(vct, pos)); 
+                    if (res.first.is_mem())
+                        if (_areThereNextValuesToGet(vct, pos)) {
+                            a->emit(pointer ? x86::Inst::kIdLea : x86::Inst::kIdMov, toRet, res.first);
+                        } else
+                            return res.first;
+                    else
+                        toRet = res.first.as<x86::Gp>();
                     gotFirst = true;
+                    neededUnmask = res.second;
                 } else {
                     if (!continuity) {
                         m_LuaErrorHandler->reportError(_lua_es_BadSyntax, (uint64_t)actual->debugSymbolLine, "Expected '.' to continue table searching but found nothing.");
-                        _ASM__insertNull(S(RN));
+                        _ASM__insertNull(toRet);
                         goto _RET;
                     } else {
-                        // Search in table!
-                        // Verify table
-                        // get content in table
-                        // continue.
-                        // base = act.
-                        if (!pointer) {
-                            Label _f = a->new_label();
-                            Label _f1 = a->new_label();
-                            _ASM__cmpVarType(S(RN), LuaTable);
-                            a->jne(_f);
-                            if (!highSpeedValue) {
-                                a->mov(x86::r11, 0x0000FFFFFFFFFFFFULL);
-                                a->and_(S(RN), x86::r11);
-                            }
-                            _ASMH__rs_searchInTable(highSpeedValue ? HSV_register : S(RN), std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), S(RN), false);
-                            a->jmp(_f1);
-                            a->bind(_f);
-                            _ASM_crashINSTR(_lua_es_UnknownDataIdx);
-                            a->mov(S(RN), 0);
-                            a->bind(_f1);
-                        } else {
-                            Label _f = a->new_label();
-                            Label _f1 = a->new_label();
-                            _ASM__cmpVarType(S(RN), LuaTable);
-                            a->jne(_f);
-                            //Search for this value.
-                            if (!highSpeedValue) {
-                                a->mov(x86::r11, 0x0000FFFFFFFFFFFFULL);
-                                a->and_(S(RN), x86::r11);
-                            }
-                            _ASMH__rs_searchInTable(highSpeedValue ? HSV_register : S(RN), std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), S(RN), true);
-                            a->jmp(_f1);
-                            a->bind(_f);
-                            _ASM_crashINSTR(_lua_es_UnknownDataIdx);
-                            a->mov(S(RN), 0);
-                            a->bind(_f1);
-                        }
+                        Label notTable = a->new_label();
+                        Label exitGracefully = a->new_label();
+                        _ASM__cmpVarType(toRet, LuaTable);
+                        _ASM__unmaskReg(toRet);
+                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), toRet, pointer && !_areThereNextValuesToGet(vct, pos));
+                        a->jne(notTable);
+                        a->jmp(exitGracefully);
+                        a->bind(notTable);
+                        _ASM__doCrash(_lua_es_UnknownDataIdx);
+                        a->bind(exitGracefully);
                     }
+                    neededUnmask = true;
                 } 
                 break;
             }
@@ -1084,77 +717,69 @@ x86::Gp _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, const std::string &R
                     continuity = true;
                 } else {
                     m_LuaErrorHandler->reportError(_lua_es_BadSyntax, 0, "Unexpected reading!");
-                    _ASM__insertNull(S(RN));
+                    _ASM__insertNull(RN);
                 }
-                break;
-            }
-            case _L_INT: {
-                // A supermode, must respect their value for EXPR BRACKET.
-                superMode = static_cast<uint64_t>(actual->key);
                 break;
             }
             case _L_EXPRESSION_BRKT: {
-                // Save ret just for later [Access!]
-                uint64_t baseMem = (uint64_t)malloc(8);
-                GeneralRegister *savingK = R->createGR("storage0");
-                if (pointer) {
-                    // Should restore their table poitner state rather than being a slot pointer.
-                    a->mov(S(RN), x86::qword_ptr(S(RN)));
-                }
-                a->movabs(x86::r11, 0x0000FFFFFFFFFFFFULL);
-                a->and_(S(RN), x86::r11);
-                a->mov(S("storage0"), S(RN));
-                GeneralRegister *result = R->createGR("ExpressionBracketResult");
-                bool HSV_LOCAL = true;
-                //x86::Gp ret0;
-                std::tuple<bool, x86::Gp, const std::string> K = CLUA_EvalExprNReturn(&actual->EXPR_BRKT, aSCP, std::pair<bool, const std::string>(false, "ExpressionBracketResult"), false);
-                auto [way, ret0, regName] = K;
-                if (ret0.id() > 11) {
-                    // Must delete that register if not used..
-                    R->destroyGR(result);
-                    HSV_LOCAL = true;
-                }
-                // Eval.
-                Label _f;
-                Label number__;
-                Label _f2;
-                Label _f3;
-                if (HSV_LOCAL) {
-                    // High speed variables. Only integers allowed for now.
-                    GeneralRegister *tracked = R->createGR("storage1");
-                    a->mov(S("storage1"), ret0);
-                    if (superMode == _L_INT) {
-                        _ASM__getFromTableIndex(1, RN, 0x0, "storage1", 0x0, RN, pointer);
-                    } else if (superMode == _L_DOUBLE) {
-                        // Transform to Integer..
-                        _ASMH__doLuaNumberToInteger(S("storage1"));
-                        _ASM__getFromTableIndex(1, RN, 0x0, "storage1", 0x0, RN, pointer);
-                    } else if (superMode == _L_STRING2) {
-                        _ASMH__rs_searchInTable("storage0", std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(ret0, nullptr)), RN);
+                if (neededUnmask)
+                    _ASM__unmaskReg(toRet); // table*
+                neededUnmask = false;
+                x86::Gp res_ = a->new_gp64();
+                x86::Gp res;
+                Operand resRaw = CLUA_EvalExprNReturn(&actual->EXPR_BRKT, aSCP, std::pair<bool, x86::Gp>(true, res_), pointer && !_areThereNextValuesToGet(vct, pos));
+                _Lua_Lex_Keys superMode = actual->EXPR_BRKT.at(0).key;
+                x86::Vec num;
+                Operand wrapper;
+                if (resRaw.is_vec128()) {
+                    if (superMode == _L_DOUBLE)
+                        goto _CNT0;
+                    else {
+                        // Err!
                     }
-                    R->destroyGR(tracked);
-                    goto _IGNVARCHECK;
+                } else if (resRaw.is_gp64()) {
+                    res = resRaw.as<x86::Gp>();
+                } else if (resRaw.is_imm()){
+                    res = res_;
+                    asmjit::Imm x = resRaw.as<Imm>().value() & PTR_MASK; // At any case, delete the mask
+                    a->mov(res, x);
+                    goto l_intNoUnmask;
+                } else if (resRaw.is_mem()) {
+                    res = res_;
+                    a->mov(res, resRaw.as<x86::Mem>());
                 }
-                _VARCHECK:
-                if (superMode > 0) {
-                    // Maybe respect this...
-                    a->mov(x86::r11, 0x0000FFFFFFFFFFFFULL);
-                    a->and_(ret0, x86::r11);
-                    if (superMode == _L_INT) {
-                        _ASM__getFromTableIndex(1, RN, 0x0, R->getRegisterRAW(ret0)->name, 0x0, RN, pointer);
-                    } else if (superMode == _L_STRING2) {
-                        _ASMH__rs_searchInTable("storage0", std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(ret0, nullptr)), RN);
-                    } else if (superMode == _L_DOUBLE) {
-                        // Transform to Integer..
-                        _ASMH__doLuaNumberToInteger(S("storage1"));
-                        _ASM__getFromTableIndex(1, RN, 0x0, "storage1", 0x0, RN, pointer);
+                switch (superMode) {
+                    case _L_DOUBLE: {
+                        wrapper = resRaw;
+                        if (!resRaw.is_vec128()) {
+                            wrapper = a->new_vec128();
+                            a->emit(x86::Inst::kIdMovq, wrapper, resRaw);
+                        }
+                        _CNT0:
+                        a->cvttsd2si(res, wrapper.as<x86::Vec>());
+                        goto l_intNoUnmask;
                     }
-                } else {
-                    m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, "Must define double, int or stringT for table searching");
-                    m_LuaErrorHandler->setFatal(true);
-                    a->ud2();
+                    case _L_INT: {
+                        if (res_ == res)
+                            _ASM__unmaskReg(res);
+                        else {
+                            // Needed to make a new register or it will modify the original value for 'variable'
+                            a->mov(res_, res);
+                            res = res_;
+                        }
+                        l_intNoUnmask:
+                        _ASM__getFromTableIndex(1, toRet, 0, res, 0, toRet, pointer && !_areThereNextValuesToGet(vct, pos));
+                        break;
+                    }
+                    case _L_STRING2: {
+                        _ASM__unmaskReg(res);
+                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(res, nullptr)), toRet, pointer && !_areThereNextValuesToGet(vct, pos));
+                        break;
+                    }
+                    default: {
+                        _ASM__doCrash(_lua_es_InvalidType);
+                    }
                 }
-                _IGNVARCHECK:
                 break;
             }
             default: {
@@ -1164,480 +789,439 @@ x86::Gp _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, const std::string &R
         pos++;
     }
     _RET:
-    return S(RN);
+    return toRet;
+}
+
+bool _CPP__shouldCheckVarType(LuaType nowType, LuaType toProc) {
+    if (nowType == toProc && nowType != LuaUnknown && toProc != LuaUnknown)
+        return false;
+    return true;
+}
+
+bool _CPP__specialKey(_Lua_Lex_Keys k) {
+    switch (k) {
+        case _L_OVERALLTYPECHECKER:
+        case _L_NEWLINE: return true;
+        default: return false;
+    }
 }
 
 std::pair<bool, uint8_t> _CPP__areThereOpInstruction(std::vector<LuaLexFrame> *l, uint32_t pos) {
     try {
         LuaLexFrame qID = l->at(pos);
-        return {qID.key != _L_OVERALLTYPECHECKER, _CPP__emittedAnyOpcode(qID.key).second};
+        return {!_CPP__specialKey(qID.key), _CPP__emittedAnyOpcode(qID.key).second};
     } catch (std::out_of_range &e) {
         return {false, 0};
     }
 }
 
-static bool _savedRET_0 = false;
-void _SaveRDX__000(x86::Assembler *b, _REGISTER_ *reg) {
-    a->mov(x86::qword_ptr(x86::rbp, -64), x86::rdx);
-}
-void _SaveRET__000(x86::Assembler *b, _REGISTER_ *reg) {
-    if (reg->cntId != _R_CLUATYPE_TAGGED)
-        return;
-    if (reg->rID == 0) {
-        m_LuaErrorHandler->reportWarning(_lua_es_FutureCrashAtRuntime, 0, "reg->rID detected as null!");
-        return;
-    }
-    a->mov(x86::qword_ptr(x86::rbp, -72), _CPP__getGeneralPurposeRegister(reg->rID));
-    _savedRET_0 = true;
-}
-void _SaveRET__00X(x86::Assembler *b, _XREGISTER_ *reg) {
-    if (reg->cntId != _R_CLUATYPE_TAGGED)
-        return;
-    a->movq(x86::qword_ptr(x86::rbp, -72), _CPP__getVecRegister(reg->rID));
-    _savedRET_0 = true;
-}
-
 uint64_t cCounter0 = 0;
 
+x86::Gp _ASMH__allocNewRegIfNeeded(x86::Gp *reg) {
+    if (*reg == x86::noReg)
+        *reg = a->new_gp64();
+    return *reg;
+}
+
 // CLUA's main function for eval. Returns true with a string when it are saved to normal GPs but in r12..15 registers, returns false with that
-std::tuple<bool, x86::Gp, const std::string> CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *scope, std::pair<bool, const std::string> saveSpecificallyTo, bool getPointerInsteadofRawD, bool noTag, std::pair<uint32_t*, _Lua_Lex_Keys> middleCheck) {
-    LuaLexFrame *pointer = nullptr;
-    bool _usePointer = false;
-    if (middleCheck.first != nullptr)
-        _usePointer = true;
-    _Lua_Lex_Keys stopAt = middleCheck.second;
-    uint32_t pos = _usePointer ? *middleCheck.first : 0;
-    GeneralRegister *toRet0 = nullptr;
-    x86::Gp _toRet;
-    Reg ret;
-    std::string RET_NAME = "toReturn";
-    RET_NAME.append(std::to_string(cCounter0));
-    cCounter0++;
-    if (!saveSpecificallyTo.first) {
-        toRet0 = R->createGR(RET_NAME);
-        _toRet = S(RET_NAME);
-        ret = _toRet;
-    } else {
-        toRet0 = R->searchRegByName(saveSpecificallyTo.second);
-        RET_NAME = saveSpecificallyTo.second;
-        _toRet = S(saveSpecificallyTo.second);
-        ret = _toRet;
-    }
-    x86::Gp DATA_CONTAINER = x86::noReg;
-    bool _setReg = false;
-    x86::Gp q0 = x86::noReg;
-    _Lua_Lex_Keys _OPMODE = static_cast<_Lua_Lex_Keys>(0);
-    _Lua_Lex_Keys _TYPE = static_cast<_Lua_Lex_Keys>(0);
-    bool _notOpCode = false;
-    uint8_t tEmittedCode = 0;
-    bool _presearched_query = false;
-    bool _use_ret_reg = false;
-    bool _savedToXMMreg = false;
-    bool _quotient_r = false;
-    bool _hasTypePath = false;
-    LuaLexFrame *doomPath0 = nullptr;
-    LuaLexFrame _CODENAME(_L_NONE);
-    uint8_t lType0 = 0;
+asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *scope, std::pair<bool, x86::Gp> saveSpecificallyTo, bool getPointerInsteadofRawD, bool noTag, std::pair<uint32_t*, _Lua_Lex_Keys> middleCheck) {
+    LuaLexFrame *PTR = nullptr;
+    uint32_t pos = (middleCheck.first != nullptr) ? *middleCheck.first : 0;
+    LuaLexFrame objectName;
+    _Lua_Lex_Keys op = _L_NONE;
+    x86::Gp toRet = saveSpecificallyTo.first ? saveSpecificallyTo.second : x86::noReg;
+    asmjit::Operand dataContainer;
+    std::pair<bool, asmjit::Reg> specialValue{false,x86::noReg};
+    uint64_t luatype = 0;
+    uint64_t scratch0 = 0x0ULL;
+    std::pair<bool, uint8_t> opcodeStatus;
+    bool opcode__NOT = false; // _L_NOT
+    LuaType latestOpType = LuaUnknown;
+    bool lastOperandIsLocal = false;
     while (true) {
         try {
-            pointer = &k->at(pos);
+            PTR = &k->at(pos);
         } catch (std::out_of_range &e) {
-            queue.clear();
-            if (_usePointer)
-                *middleCheck.first = pos;
-            if (_toRet.id() != ret.id() || ret.is_vec128()) {
-                // Unequal ids nor vector.
-                if (_toRet.is_vec128()) {
-                    a->movq(_toRet, x86::Vec::make_v128(ret.id()));
+            if (specialValue.first) {
+                // Yet not cleaned, but anyways returning this..
+                if (saveSpecificallyTo.first) {
+                    // Or convert..
+                    a->movq(saveSpecificallyTo.second, x86::Vec::make_v128(specialValue.second.id()));
+                    return saveSpecificallyTo.second;
                 } else {
-                    if (ret.id() < 12 || getPointerInsteadofRawD) {
-                        a->mov(_toRet, x86::Gp::make_r64(ret.id()));
-                    } else {
-                        R->destroyGR(RET_NAME); // Not used..
-                        return {false, _toRet, ""};
-                    }
+                    return specialValue.second;
                 }
-            }
-            if (DATA_CONTAINER != x86::noReg) {
-                a->mov(S(RET_NAME), DATA_CONTAINER);
-            }
-            return {true, _toRet, RET_NAME};
-        }
-        if (stopAt == pointer->key) {
-            if (_usePointer)
-                *middleCheck.first = pos;
-            if (_toRet.id() != ret.id() || ret.is_vec128()) {
-                // Unequal ids nor vector.
-                if (_toRet.is_vec128()) {
-                    a->movq(_toRet, x86::Vec::make_v128(ret.id()));
-                } else {
-                    if (ret.id() < 12 || getPointerInsteadofRawD) {
-                        a->mov(_toRet, x86::Gp::make_r64(ret.id()));
-                    } else {
-                        R->destroyGR(RET_NAME); // Not used..
-                        return {false, _toRet, ""};
-                    }
-                }
-            }
-            if (DATA_CONTAINER != x86::noReg) {
-                a->mov(S(RET_NAME), DATA_CONTAINER);
-            }
-            return {true, _toRet, RET_NAME};
-        }
-        if (pointer->key == _L_OVERALLTYPECHECKER) {
-            pos++;
-            continue;
-        }
-        std::pair<bool, uint8_t> eao = _CPP__emittedAnyOpcode(pointer->key);
-        if (eao.first) {
-            _OPMODE = static_cast<_Lua_Lex_Keys>(_TYPE | pointer->key);
-            tEmittedCode = eao.second;
-            pos++;
-            _quotient_r=true;
-            _presearched_query = false;
-            continue;
-        }
-        if (pos != 0) {
-            if (ret.is_vec128()) {
-                lua_RegistersXMM.at(_CPP_getXMMfromASM(ret)).cntId = _R_CLUATYPE_TAGGED; // Value is an value.
-                lua_RegistersXMM.at(_CPP_getXMMfromASM(ret)).onModified = _SaveRET__00X;
             } else {
-                lua_Registers.at(_CPP_getRegisterFromASM(x86::Gp::make_r64(ret.id()))).cntId = _R_CLUATYPE_TAGGED; // Value is an value.
-                lua_Registers.at(_CPP_getRegisterFromASM(x86::Gp::make_r64(ret.id()))).onModified = _SaveRET__000;
+                if (saveSpecificallyTo.first && !dataContainer.is_none()) {
+                    a->emit(x86::Inst::kIdMov, toRet, dataContainer);
+                    dataContainer = Operand();
+                    return toRet;
+                } else if (saveSpecificallyTo.first && saveSpecificallyTo.second != toRet) { // Concat may modify this value..
+                    a->mov(saveSpecificallyTo.second, toRet);
+                }
+                return dataContainer.is_none() ? toRet : dataContainer;
             }
         }
-        switch (pointer->key) {
-            case _L_OBJECTCODENAME: {
-                _CODENAME = *pointer;
+        _Lua_Lex_Keys opcode = PTR->key;
+        opcodeStatus = _CPP__emittedAnyOpcode(opcode);
+        if (opcodeStatus.first) {
+            op = static_cast<_Lua_Lex_Keys>(scratch0 | opcode); // merge both for better optimization (if it exists)
+        }
+        switch (opcode) {
+            // Some special keys
+            case _L_DOUBLE: luatype = LuaNumber; goto _specialKeysNow;
+            case _L_INT: luatype = LuaInteger; goto _specialKeysNow;
+            case _L_STRING2: {
+                luatype = LuaString;
+                _specialKeysNow:
+                scratch0 = luatype << 4;
                 break;
             }
-            // Expression case.
+            case _L_OBJECTCODENAME: {
+                objectName = *PTR;
+                break;
+            }
             case _L_EXPRESSION: {
-                std::tuple<bool, x86::Gp, const std::string> K = CLUA_EvalExprNReturn(&pointer->EXPR.at(0), scope, std::pair<bool, const std::string>(_OPMODE == _L_NONE, _OPMODE == _L_NONE ? RET_NAME : ""), getPointerInsteadofRawD, noTag);
-                auto [way, regRaw, regName] = K;
-                if (_OPMODE != _L_NONE) {
-                    if (way) {
-                        Reg _ret =  _ASM__runOpCode(_OPMODE, DATA_CONTAINER == x86::noReg ? S(RET_NAME) : DATA_CONTAINER, S(regName), true, false);
-                        if (DATA_CONTAINER != x86::noReg)
-                            a->mov(S(RET_NAME), DATA_CONTAINER);
-                        _OPMODE = _L_NONE;
-                        R->destroyGR(regName);
+                asmjit::Operand res = CLUA_EvalExprNReturn(&PTR->EXPR.at(0), scope, {op == _L_NONE, op == _L_NONE ? toRet : _ASMH__allocNewRegIfNeeded(&toRet)}, getPointerInsteadofRawD && _CPP__areThereOpInstruction(k, pos+1).first, _CPP__areThereOpInstruction(k, pos+1).first);
+                if (op != _L_NONE) {
+                    // Prefer specialValue rather than toRet... If specialValue aren't empty
+                    asmjit::Reg resNow = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, res.as<Reg>());
+                    if ( _CPP__areThereOpInstruction(k, pos+1).first) {
+                        // Save this
+                        if (resNow.is_vec128()) {
+                            specialValue = {true, resNow};
+                        } else {
+                            specialValue = {false, x86::noReg};
+                        }
                     } else {
-                        Reg _ret =  _ASM__runOpCode(_OPMODE, DATA_CONTAINER == x86::noReg ? S(RET_NAME) : DATA_CONTAINER, regRaw, true, false);
-                        if (DATA_CONTAINER != x86::noReg)
-                            a->mov(S(RET_NAME), DATA_CONTAINER);
-                        _OPMODE = _L_NONE;
+                        // Merge resNow if it are a vector
+                        if (saveSpecificallyTo.first) {
+                            // Should be saved "forced" to a GP
+                            a->movq(toRet, x86::Vec::make_v128(resNow.id())); // Obviously tagged
+                        } else {
+                            // Can return resNow safely
+                            specialValue = {true, resNow};
+                        }
                     }
+                    op = _L_NONE;
                 } else {
-                    // High speed variable?
-                    if (regRaw.id() > 11) {
-                        Reg _ret =  _ASM__runOpCode(_OPMODE, DATA_CONTAINER == x86::noReg ? S(RET_NAME) : DATA_CONTAINER, regRaw, true, false);
-                        if (DATA_CONTAINER != x86::noReg)
-                            a->mov(S(RET_NAME), DATA_CONTAINER);
-                        _OPMODE = _L_NONE;
+                    // Should check if res are a vec..
+                    if (res.is_vec128()) {
+                        specialValue = {true, res.as<Reg>()};
+                    } else if (res.is_imm()) {
+                        if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                            dataContainer = res;
+                            specialValue = {false, x86::noReg};
+                        } else {
+                            a->mov(_ASMH__allocNewRegIfNeeded(&toRet), res.as<Imm>());
+                        }
+                    } else if (res.is_gp64()) {
+                        toRet = res.as<x86::Gp>();
                     }
                 }
-                break;
-            }
-            case _L_DOUBLE: {
-                uint64_t K = LuaNumber;
-                _TYPE = static_cast<_Lua_Lex_Keys>(K << 4); // Move 4bytes
-                break;
-            }
-            case _L_INT: {
-                uint64_t K = LuaInteger;
-                _TYPE = static_cast<_Lua_Lex_Keys>(K << 4);
-                break;
-            }
-            case _L_STRING2: {
-                uint64_t K = LuaString;
-                _TYPE = static_cast<_Lua_Lex_Keys>(K << 4);
-                break;
-            }
-            case _L_NONE: {
-                a->xor_(x86::Gp::make_r64(ret.id()), x86::Gp::make_r64(ret.id()));
-                return {true, x86::Gp::make_r64(ret.id()), RET_NAME};
-            }
-            case _L_NIL: {
-                a->xor_(x86::Gp::make_r64(ret.id()), x86::Gp::make_r64(ret.id()));
                 break;
             }
             case _L_TABLE: {
-                if (ret.is_vec128()) {
+                // Values shouldn't exist well..
+                if (specialValue.first) {
                     m_LuaErrorHandler->reportError(_lua_es_InvalidUsage, 0, "Vec128[double precision value] can't be converted into a General Purpose Reg. [table]");
                     m_LuaErrorHandler->setFatal(true);
-                    _ASM__crashT();
-                    return {false, x86::noReg, ""};
+                    _ASM__doCrash(_lua_es_FutureCrashAtRuntime);
+                    return x86::noReg;
                 }
-                std::pair<bool, lua_Table*> _res = _LTABLE_HELPER__buildTable(&pointer->EXPR_BRKT, (uint64_t)scope);
-                if (!_res.first) {
-                    // Generate it via asm (online)
-                    std::string regist = lua_genTable__Online(&pointer->EXPR_BRKT, scope, pointer->ATTRIB, nullptr);
-                    _ASM__movToReg(x86::Gp::make_r64(ret.id()), S(regist));
-                    R->destroyGR(regist);
-                    if (!noTag) {
-                        R->createGR("TMP0");
-                        a->mov(S("TMP0"), (uint64_t)0x7FF5000000000000ULL);
-                        a->or_(x86::Gp::make_r64(ret.id()), S("TMP0"));
-                        R->destroyGR("TMP0");
-                    }
+                ///
+                std::pair<bool, lua_Table*> builtTable = _LTABLE_HELPER__buildTable(&PTR->EXPR_BRKT, (uint64_t)scope);
+                if (builtTable.first) {
+                    Values varData = noTag ? (uint64_t)builtTable.second : lua_makeVar(builtTable.second, LuaTable);
+                    a->mov(_ASMH__allocNewRegIfNeeded(&toRet), varData);
                 } else {
-                    // Generated in compile time.
-                    Values val = noTag ? (uint64_t)_res.second : lua_makeVar(_res.second, LuaTable);
-                    a->mov(x86::Gp::make_r64(ret.id()), val);
+                    // Not built at compile time, so it might be built in runtime time.
+                    x86::Gp table = lua_genTable__Online(&PTR->EXPR_BRKT, scope, PTR->ATTRIB, nullptr);
+                    a->mov(_ASMH__allocNewRegIfNeeded(&toRet), table); // tablos controla mi mente !!!
+                    if (noTag) {
+                        _ASM__unmaskReg(_ASMH__allocNewRegIfNeeded(&toRet));
+                    }
                 }
                 break;
             }
             case _L_NOT: {
-                _notOpCode = !_notOpCode;
+                opcode__NOT = !opcode__NOT;
                 break;
             }
             case _L_CALL: {
-                if (pointer->skipcheck) {
-                    _CLHASM__buildArgs(pointer->EXPR, scope);
-                    a->call(lua_getPtr(*(Values*)pointer->a));
+                //_ASM__constructArgsCall
+                auto sign = FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>();
+                InvokeNode *func;
+                std::vector<x86::Gp> gprs;
+                x86::Gp ret;
+                if (op != _L_NONE)
+                    ret = a->new_gp64();
+                if (PTR->skipcheck) {
+                    _ASM__constructArgsCall(&PTR->EXPR, &gprs, scope);
+                    a->invoke(Out(func), lua_getPtr(*(Values*)PTR->a), sign);
+                    _ASM__bindArguments(gprs, func);
                 } else {
-                    
-                    if (_CODENAME.key != _L_NONE) {
-                        // Get name of the table reference.
-                        std::string str = std::string(_CODENAME._data.begin(),_CODENAME._data.end());
-                        // Proceed.
-                        if (ObjectFuncIds.find(str) == ObjectFuncIds.end()) {
-                            m_LuaErrorHandler->reportError(_lua_es_NotCorrect, 0, "Invalid object name: "+str);
+                    // Either way it are a object call or a direct search call
+                    if (objectName.key != _L_NONE) { // A object
+                        std::string objectNameString = std::string(objectName._data.begin(),objectName._data.end());
+                        if (ObjectFuncIds.find(objectNameString) == ObjectFuncIds.end()) {
+                            m_LuaErrorHandler->reportError(_lua_es_NotCorrect, 0, "Invalid object name: "+objectNameString);
                             m_LuaErrorHandler->reportWarning(_lua_es_UnknownDataIdx, 0, "Skipping object execution.");
+                            _ASM__doCrash(_lua_es_InvalidUsage);
                         } else {
-                            std::unordered_map<std::string, uint64_t> *_TABLE = &ObjectFuncIds.at(str);
-                            // Get the first term.
-                            if (pointer->ATTRIB && !pointer->addr->needToResolveAddr()) {
-                                uint64_t ptr = 0;
-                                std::string cfName = pointer->addr->getHeaderVarString();
+                            std::unordered_map<std::string, uint64_t> *functions = &ObjectFuncIds.at(objectNameString);
+                            if (PTR->ATTRIB && !PTR->addr->needToResolveAddr()) {
+                                uint64_t funcPtr = 0x0ULL;
+                                std::string fName = PTR->addr->getHeaderVarString();
                                 try {
-                                    ptr = _TABLE->at(cfName);
+                                    funcPtr = functions->at(fName);
                                 } catch (std::out_of_range &e) {
                                     m_LuaErrorHandler->reportWarning(_lua_es_NonFunction, 0, "Object's required function doesn't exist!");
+                                    m_LuaErrorHandler->reportWarning(_lua_es_NonFunction, 0, "Object name: "+objectNameString+"; func name: "+fName);
                                 }
-                                // We got function pointer, set first those function arguments.
-                                _HELPER__runHooksFor(x86::r9, _R_TRASHDATA);
-                                LuaLexFrame _SELF(_L_PATH); 
-                                LuaLexFrame fPtr = *pointer->addr->getHeader();
-                                lua_AddrPath *p = new lua_AddrPath();
-                                p->assignNewAddr(std::vector<LuaLexFrame>({fPtr}));
-                                p->getBack()->_LK = true;
-                                _SELF.addr = p;
-                                _SELF.ATTRIB = 0;
-                                lua_Expression E = _CPP__insertToFirstPosition(std::vector<LuaLexFrame>{_SELF}, &pointer->EXPR);
-                                _CLHASM__buildArgs(E, scope);
-                                a->call(ptr);
-                                break;
+                                // Self..
+                                LuaLexFrame SELF(_L_PATH);
+                                LuaLexFrame fPtr = *PTR->addr->getHeader();
+                                lua_AddrPath *path = new lua_AddrPath();
+                                path->assignNewAddr(std::vector<LuaLexFrame>({fPtr}));
+                                path->getBack()->_LK = true;
+                                SELF.addr = path;
+                                SELF.ATTRIB = 0;
+                                lua_Expression EXPR = _CPP__insertToFirstPosition(std::vector<LuaLexFrame>{SELF}, &PTR->EXPR);
+                                // Organize
+                                _ASM__constructArgsCall(&EXPR, &gprs, scope);
+                                a->invoke(Out(func), funcPtr, sign);
+                                _ASM__bindArguments(gprs, func);
+                            } else {
+                                // Address to resolve?
                             }
                         }
                     } else {
-                        // Normal block.
-                        GeneralRegister *path = R->createGR("path0__"+RET_NAME);
-                        x86::Gp p = _ASM__getPathToSelGp(pointer->addr->getData(), "path0__"+RET_NAME, scope, false, true);
-                        a->mov(x86::rbx, p);
-                        R->destroyGR("path0__"+RET_NAME);
-                        //
-                        _CLHASM__buildArgs(pointer->EXPR, scope);
-                        R->createGR("mask"+RET_NAME);
-                        a->mov(S("mask"+RET_NAME), PTR_MASK);
-                        a->and_(x86::rbx, S("mask"+RET_NAME));
-                        R->destroyGR("mask"+RET_NAME);
-                        R->emitCall();
-                        a->call(x86::rbx);
+                        // Search for the function
+                        x86::Gp path = a->new_gp64();
+                        Operand rpath = _ASM__getPathToSelGp(PTR->addr->getData(), path, scope);
+                        _ASM__constructArgsCall(&PTR->EXPR, &gprs, scope);
+                        if (rpath.is_mem()) {
+                            a->emit(x86::Inst::kIdMov, path, rpath); // Always indexed in x86::Compiler mode
+                        } else {
+                            _ASM__unmaskReg(path);
+                        }
+                        a->invoke(Out(func), path, sign);
+                        _ASM__bindArguments(gprs, func);
                     }
-                    R->createGR("ReturnValue0", false, x86::rax);
                 }
-                _terminate:
-                if (_OPMODE != 0) {
-                    // Restored, now, let's proceed.
-                    if (_use_ret_reg) {
-                        // Time to move..
-                        a->mov(S(RET_NAME), x86::Gp::make_r64(ret.id()));
+                if (op != _L_NONE) {
+                    func->set_ret(0, ret);
+                    asmjit::Operand res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : _ASMH__allocNewRegIfNeeded(&toRet), ret, specialValue.first, true);
+                    if (res.is_vec128()) {
+                        if (!_CPP__areThereOpInstruction(k, pos+1).first && saveSpecificallyTo.first) {
+                            // Forced save
+                            a->movd(saveSpecificallyTo.second, x86::Vec::make_v128(res.id()));
+                        } else {
+                            if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                                a->movd(_ASMH__allocNewRegIfNeeded(&toRet), x86::Vec::make_v128(res.id()));
+                            } else
+                                specialValue = {true, res.as<x86::Gp>()};
+                        }
+                    } else {
+                        a->mov(_ASMH__allocNewRegIfNeeded(&toRet), x86::Gp::make_r64(res.id()));
                     }
-                    _ASM__runOpCode(_OPMODE, S(RET_NAME), S("ReturnValue0"), false, false); // No overhead check, direct execution.
-                    _OPMODE = static_cast<_Lua_Lex_Keys>(0);
                 } else {
-                    a->mov(S(RET_NAME), S("ReturnValue0"));
+                    func->set_ret(0, _ASMH__allocNewRegIfNeeded(&toRet));
                 }
-                R->destroyGR("ReturnValue0");
-                break;
-            }
-            case _L_VARNAME: {
-                qlog0._log2("\n### _L_VARNAME START ###\n");
-                // Only get the header. [Unique case.]
-                abort(); // Not allowed.
-                qlog0._log2("### _L_PATH END ###\n");
+                specialValue = {false, x86::noReg};
                 break;
             }
             case _L_PATH: {
-                GeneralRegister *path_ = _CPP__areThereOpInstruction(k, pos+1).first ? (R->createGR("path"+RET_NAME)) : (_CPP__areThereOpInstruction(k, pos-1).first ? (R->createGR("path"+RET_NAME)) : nullptr);
-                if (_OPMODE != 0) {
-                    // Maybe save ret?..
-                    if (_savedToXMMreg) {
-                        a->movq(S(RET_NAME), x86::xmm0);
-                    }
+                x86::Gp path = a->new_gp64();
+                Operand rPathO = _ASM__getPathToSelGp(PTR->addr->getData(), op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : path, scope, (!_CPP__existsMoreOnWay(k, pos) && getPointerInsteadofRawD), true);
+                if (rPathO.is_gp64() && rPathO.as<x86::Gp>() != path && op == _L_NONE) {
+                    path = rPathO.as<x86::Gp>();
+                    toRet = path;
+                    lastOperandIsLocal = true;
                 }
-                x86::Gp path = _ASM__getPathToSelGp(pointer->addr->getData(), path_ != nullptr ? ("path"+RET_NAME) : RET_NAME, scope, (!_CPP__existsMoreOnWay(k, pos) && getPointerInsteadofRawD), true);
-                
-                // Convert the given value if cvt2* are present.
-                bool _CVT = false;
-                _Lua_Lex_Keys _K = static_cast<_Lua_Lex_Keys>(pointer->toTypeConvert);
-                if (_K == _L_CVT_DOUBLE) {
-                    if (path.id() < 12) {
-                        // Untag
-                        a->mov(x86::r11, PTR_MASK);
-                        a->and_(path, PTR_MASK);
-                    }
-                    if (_OPMODE == 0) {
-                        a->cvtsi2sd(x86::xmm0, path);
-                        _savedToXMMreg = true;
-                    } else
-                        a->cvtsi2sd(x86::xmm1, path);
-                } else if (_K == _L_CVT_INTEGER) { 
-                    // path can already be interpreted as integer.
+                if (rPathO.is_mem()) { // Local
+                    a->emit(x86::Inst::kIdMov, path, rPathO);
+                } else {
+                    if (noTag || (static_cast<_Lua_Lex_Keys>(PTR->toTypeConvert) == _L_CVT_DOUBLE || static_cast<_Lua_Lex_Keys>(PTR->toTypeConvert) == _L_CVT_INTEGER))
+                        _ASM__unmaskReg(path);
                 }
-                if (_OPMODE != 0) {
-                    if (pointer->toTypeConvert == 0) {
-                        Reg X = _ASM__runOpCode(_OPMODE, S(RET_NAME), S("path"+RET_NAME), false, false);
-                        a->mov(SX(RET_NAME), x86::Gp::make_r64(X.id()));
-                    }   else if (_K == _L_CVT_DOUBLE) {
-                        // restore xmm0
-                        a->movq(x86::xmm0, S(RET_NAME));
-                        _ASM__runOpCode(_OPMODE, x86::xmm0, x86::xmm1, false, false);
-                        //Convert if theres nothing left behind
-                        if (!_CPP__existsMoreOnWay(k, pos+1)) {
-                            a->movq(S(RET_NAME), x86::xmm0);
+                bool cvt = false; // New flag for integer convertion
+                _Lua_Lex_Keys toCvt = static_cast<_Lua_Lex_Keys>(PTR->toTypeConvert);
+                x86::Vec vc0;
+                asmjit::Reg gen0;
+                switch (toCvt) {
+                    case _L_CVT_DOUBLE: {
+                        vc0 = a->new_vec128();
+                        a->cvtsi2sd(vc0, path);
+                        gen0 = vc0;
+                        break;
+                    }
+                    case _L_CVT_INTEGER: {
+                        vc0 = a->new_vec128();
+                        a->movd(vc0, path);
+                        a->cvtsd2si(path, vc0);
+                        cvt = true;
+                        gen0 = path;
+                        break;
+                    }
+                    default: { }
+                }
+                if (op != _L_NONE) {
+                    asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : _ASMH__allocNewRegIfNeeded(&toRet), gen0, specialValue.first || !lastOperandIsLocal, !cvt);
+                    if (res.is_vec128()) {
+                        if (!_CPP__areThereOpInstruction(k, pos+1).first && saveSpecificallyTo.first) {
+                            a->movd(saveSpecificallyTo.second, x86::Vec::make_v128(res.id()));
+                        } else {
+                            if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                                a->movd(_ASMH__allocNewRegIfNeeded(&toRet), x86::Vec::make_v128(res.id()));
+                            } else {
+                                specialValue = {true, res};
+                                goto _BREAK;
+                            }
+                        }
+                    } else {
+                        x86::Gp resGp = x86::Gp::make_r64(res.id());
+                        if (resGp != toRet) {
+                            if (!_CPP__areThereOpInstruction(k, pos+1).first && saveSpecificallyTo.first) {
+                                a->mov(saveSpecificallyTo.second, resGp);
+                            } else {
+                                if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                                    a->mov(_ASMH__allocNewRegIfNeeded(&toRet), resGp);
+                                }
+                            }
                         }
                     }
-                } else {
-                    // Register it.
-                    if (path.id() > 11) {
-                        ret = path;
-                        _use_ret_reg = true;
-                    } else {
-                        if (path_ != nullptr)
-                            a->mov(SX(RET_NAME), S("path"+RET_NAME));
-                    }
+                    op = _L_NONE;
                 }
-                if (path_ != nullptr)
-                    R->destroyGR("path"+RET_NAME, true);
-                _OPMODE = static_cast<_Lua_Lex_Keys>(0);
+                specialValue = {false, x86::noReg};
+                _BREAK: // genious move (the most stupid move ever)
                 break;
             }
-            // Direct medias.
-            // string, number, booleans.
             case _L_STRING: {
-                // Insert string.
-                if (_OPMODE == 0) {
-                    a->mov(S(RET_NAME), (uint64_t)lua_makeVar(pointer->a, LuaString));
+                x86::Gp r0;
+                if (!_CPP__areThereOpInstruction(k, pos+1).first && op == _L_NONE) 
+                    goto dataContainetFill;
+                r0 = op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : a->new_gp64();
+                a->mov(r0, (uint64_t)lua_makeVar(PTR->a, LuaString));
+                if (op != _L_NONE) {
+                    asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, r0, false, false);
+                    x86::Gp resGp = x86::Gp::make_r64(res.id());
+                    if (toRet != resGp) {
+                        a->mov(toRet, resGp);
+                    }
+                    op = _L_NONE;
                 } else {
-                    GeneralRegister *GP0 = R->createGR("STR00"+RET_NAME);
-                    a->mov(SX("STR00"+RET_NAME), (uint64_t)lua_makeVar(pointer->a, LuaString));
-                    Reg X =_ASM__runOpCode(_OPMODE, S(RET_NAME), S("STR00"+RET_NAME), false, false);
-                    a->mov(SX(RET_NAME), x86::Gp::make_r64(X.id()));
-                    R->destroyGR("STR00"+RET_NAME);
-                    _OPMODE = static_cast<_Lua_Lex_Keys>(0);
+                    if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                        dataContainetFill:
+                        // Maybe use dataContainer
+                        dataContainer = Imm(lua_makeVar(PTR->a, LuaString));
+                    }
                 }
-                if (_notOpCode) {
-                    a->not_(S(RET_NAME));
-                }
+                specialValue = {false, x86::noReg};
                 break;
             }
             case _L_TRUE: {
-                if (_OPMODE == 0) {
-                    a->mov(S(RET_NAME), 0x000000000000001ULL);
-                } else {
-                    GeneralRegister *GP0 = R->createGR("BOOL::true"+RET_NAME);
-                    a->mov(S("BOOL::true"+RET_NAME), 0x000000000000001ULL);
-                    if (_use_ret_reg) {
-                        a->mov(S(RET_NAME), x86::Gp::make_r64(ret.id()));
+                x86::Gp r0 = op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : a->new_gp64();
+                a->mov(r0, 0x000000000000001ULL);
+                if (op != _L_NONE) {
+                    asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, r0, !specialValue.first || !lastOperandIsLocal, false);
+                    lastOperandIsLocal = false;
+                    x86::Gp resGp = x86::Gp::make_r64(res.id());
+                    if (toRet != resGp) {
+                        a->mov(toRet, resGp);
                     }
-                    _ASM__runOpCode(_OPMODE, S(RET_NAME), S("BOOL::true"+RET_NAME), false, false);
-                    _OPMODE = static_cast<_Lua_Lex_Keys>(0);
+                    op = _L_NONE;
+                } else {
+                    if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                        // Maybe use dataContainer
+                        dataContainer = Imm(1);
+                    }
                 }
+                specialValue = {false, x86::noReg};
                 break;
             }
             case _L_FALSE: {
-                if (_OPMODE == 0) {
-                    a->xor_(S(RET_NAME),S(RET_NAME));
-                } else {
-                    GeneralRegister *GP0 = R->createGR("BOOL::false"+RET_NAME);
-                    a->xor_(S("BOOL::false"+RET_NAME), S("BOOL::false"+RET_NAME));
-                    if (_use_ret_reg) {
-                        a->mov(S(RET_NAME), x86::Gp::make_r64(ret.id()));
+                x86::Gp r0 = op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : a->new_gp64();
+                a->xor_(r0, r0);
+                if (op != _L_NONE) {
+                    asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, r0, !specialValue.first || !lastOperandIsLocal, false);
+                    lastOperandIsLocal = false;
+                    x86::Gp resGp = x86::Gp::make_r64(res.id());
+                    if (toRet != resGp) {
+                        a->mov(toRet, resGp);
                     }
-                    _ASM__runOpCode(_OPMODE, S(RET_NAME), S("BOOL::false"+RET_NAME), false, false);
-                    _OPMODE = static_cast<_Lua_Lex_Keys>(0);
+                    op = _L_NONE;
+                } else {
+                    if (!_CPP__areThereOpInstruction(k, pos+1).first) {
+                        dataContainer = Imm(0);
+                    }
+                }
+                specialValue = {false, x86::noReg};
+                break;
+            }
+            case _L_NUMBER: {
+                if (PTR->ATTRIB) { // double
+                    double num = std::stod(std::string(PTR->_data.begin(), PTR->_data.end()));
+                    uint64_t rNum = 0x0ULL;
+                    memcpy(&rNum, &num, 8);
+                    if (op != _L_NONE) {
+                        x86::Gp helper = a->new_gp64();
+                        x86::Vec helper1 = a->new_vec128();
+                        a->mov(helper, rNum);
+                        a->movd(helper1, helper);
+                        asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, helper1, !specialValue.first || !lastOperandIsLocal, false);
+                        lastOperandIsLocal = false;
+                        specialValue.first = true;
+                        specialValue.second = res;
+                        op = _L_NONE;
+                    } else {
+                        if (_CPP__areThereOpInstruction(k, pos+1).first) {
+                            x86::Gp helper = a->new_gp64();
+                            x86::Vec helper1 = a->new_vec128();
+                            a->mov(helper, rNum);
+                            a->movd(helper1, helper);
+                            specialValue.first = true;
+                            specialValue.second = helper1;
+                        } else {
+                            dataContainer = Imm(rNum);
+                            specialValue = {false, x86::noReg};
+                        }
+                    }
+                } else { // integer
+                    uint64_t val = ((noTag ? 0x0ULL : (uint64_t)0x7FF8000000000000ULL) | (uint64_t)std::stoi(std::string(PTR->_data.begin(), PTR->_data.end())));
+                    if (op != _L_NONE) {
+                        x86::Gp int0 = a->new_gp64();
+                        a->mov(int0, val & PTR_MASK);
+                        asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, int0, !specialValue.first || !lastOperandIsLocal, false);
+                        lastOperandIsLocal = false;
+                        if (res.is_vec128()) {
+                            if (!_CPP__areThereOpInstruction(k, pos+1).first && saveSpecificallyTo.first) {
+                                a->movd(saveSpecificallyTo.second, x86::Vec::make_v128(res.id()));
+                            } else {
+                                specialValue.first = true;
+                                specialValue.second = res;
+                            }
+                        }
+                        op = _L_NONE;
+                    } else {
+                        if (_CPP__areThereOpInstruction(k, pos+1).first) {
+                            a->mov(_ASMH__allocNewRegIfNeeded(&toRet), val & PTR_MASK); // unmask it if theres a instruction after this.
+                            specialValue = {false, x86::noReg};
+                        } else {
+                            dataContainer = Imm(val);
+                            specialValue = {false, x86::noReg};
+                        }
+                        
+                    }
                 }
                 break;
             }
-            
-            // NUMBERS.
-            
-            case _L_NUMBER: {
-                // Insert those typos.
-                if (pointer->ATTRIB) { // It is a double precision value.
-                    _HELPER__runHooksFor(x86::r9, _R_TRASHDATA);
-                    
-                    double _a = std::stod(std::string(pointer->_data.begin(), pointer->_data.end()));
-                    uint64_t val = 0;
-                    memcpy(&val, &_a, 8);
-                    
-                    GeneralRegister *reg = R->createGR("number::double"+RET_NAME);
-                    std::pair<bool, uint8_t> z = _CPP__areThereOpInstruction(k, pos+1);
-                    
-                    if (_OPMODE != 0) {
-                        a->mov(S(reg->name), val);
-                        // proceed anyways, whenever _savedToXMMreg is false or true, everything should be direct
-                        _ASM__runOpCode(_OPMODE, x86::xmm0, S("number::double"+RET_NAME), false, false); // If theres a number value neither way a double it always are saved in XMM register.
-                        _OPMODE = static_cast<_Lua_Lex_Keys>(0);
-                    } else {
-                        // Just move the double value if there are not exponents.
-                        if (z.first) { // Move to xmm0
-                            a->mov(S(reg->name), val);
-                            a->movq(x86::xmm0, S("number::double"+RET_NAME));
-                            _savedToXMMreg = true;
-                        } else {
-                            a->mov(S(RET_NAME), val);
-                        }
-                        goto _L_NUMBER_END;
-                    }
-                    
-                    
-                    if (!z.first) {
-                        // Transform to a direct double value.
-                        a->movq(S(RET_NAME), x86::xmm0); // x0
-                        _savedToXMMreg = false;
-                    }
-                    
-                    _L_NUMBER_END:
-                    R->destroyGR("number::double"+RET_NAME);
-                } else {
-                    uint64_t val = ((noTag ? 0x0ULL : (uint64_t)0x7FF8000000000000ULL) | (uint64_t)std::stoi(std::string(pointer->_data.begin(), pointer->_data.end())));
-                    if (_CPP__getcntId(ret) == _R_TRASHDATA) {
-                        a->movabs(S(RET_NAME), val);
-                    } else {
-                        if (!noTag) {
-                            // Untag the requested item.
-                            if (_use_ret_reg)
-                                goto _CNTINTEGER;
-                            a->mov(x86::r11, PTR_MASK);
-                            a->and_(S(RET_NAME), PTR_MASK);
-                        }
-                        _CNTINTEGER:
-                        a->mov(x86::r11, (uint64_t)std::stoi(std::string(pointer->_data.begin(), pointer->_data.end())));
-                        if (_use_ret_reg) {
-                            a->mov(S(RET_NAME), x86::Gp::make_r64(ret.id()));
-                        }
-                        ret = _ASM__runOpCode(_OPMODE, S(RET_NAME), x86::r11, false, false);
-                    }
-                    _CPP__setcntId(ret, _R_CLUATYPE_TAGGED);
-                }
+            default: {
+                // Couldn't know what to do..
                 break;
             }
         }
         pos++;
-        _quotient_r=true;
     }
 }

@@ -78,7 +78,7 @@ typedef std::unordered_map<_LUA_XMM_REGISTERS, _XREGISTER_> RegistersDataXMM;
 extern RegistersDataGP lua_Registers;
 extern RegistersDataXMM lua_RegistersXMM;
 extern void initializeRegistersData(void *asmPtr);
-void _ASMH__rs_searchInTable(const std::string &kT_ST, std::pair<bool, std::pair<asmjit::x86::Gp, TString*>> key, const std::string &toGp, bool pointer = false);
+void _ASMH__rs_searchInTable(asmjit::x86::Gp X, std::pair<bool, std::pair<asmjit::x86::Gp, TString*>> key, asmjit::x86::Gp toGp, bool pointer = false);
 void _HELPER__runHooksFor(asmjit::Reg rId_, _R_CONTENTS id);
 inline void __ASM_callback_nothing_(asmjit::x86::Assembler *a, _REGISTER_ *reg) {}
 inline void __ASM_callback_nothingX_(asmjit::x86::Assembler *a, _XREGISTER_ *reg) {}
@@ -86,17 +86,20 @@ asmjit::x86::Gp _ASMH__parseVarCacheRef(uint8_t r);
 lua_localSymbol *searchSavedGeneralVars(const std::string id);
 _LUA_XMM_REGISTERS _CPP_getXMMfromASM(asmjit::Reg rId);
 
-std::tuple<bool, asmjit::x86::Gp, const std::string> CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *scope, std::pair<bool, const std::string> saveSpecificallyTo, bool getPointerInsteadofRawD = false, bool noTag = false, std::pair<uint32_t*, _Lua_Lex_Keys> middleCheck = {0, _L_NONE});
-asmjit::x86::Gp _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, const std::string &RN, lua_Scope *aSCP, bool pointer = false, bool preservRegister = false, bool shutCheck = false);
+asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *scope, std::pair<bool, asmjit::x86::Gp> saveSpecificallyTo, bool getPointerInsteadofRawD = false, bool noTag = false, std::pair<uint32_t*, _Lua_Lex_Keys> middleCheck = {0, _L_NONE});
+asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, asmjit::x86::Gp RN, lua_Scope *aSCP, bool pointer = false, bool preservRegister = false, bool shutCheck = false);
 asmjit::x86::Gp _ASM__keyInstRestoreVar(asmjit::x86::Gp toVar);
 void _ASM__movToReg(asmjit::x86::Gp cR, asmjit::x86::Gp b);
 extern asmjit::StringLogger qlog0;
 extern int32_t stackRegCounter; // Starts from -40.
 greg_t _CPP_getRegisterFromASM(asmjit::x86::Gp reg);
 void _ASM_DEBUGGER_STOP();
-void _lua_Table__initializeAssembler(asmjit::x86::Builder *ptr);
-std::pair<asmjit::x86::Gp, bool> _ASM__searchSymbolToUse(const std::string &toGp, TString *sym, lua_Scope *actScope, uint32_t toModify = 0);
-_CLHASM__funcArgs *_CLHASM__buildArgs(std::vector<std::vector<LuaLexFrame>> &pCDATA, lua_Scope *scope);
+void _lua_Table__initializeAssembler(asmjit::x86::Compiler *ptr);
+std::pair<asmjit::Operand, bool> _ASM__searchSymbolToUse(asmjit::x86::Gp toGp, TString *sym, lua_Scope *actScope, uint32_t toModify = 0);
+void _ASM__constructArgsCall(std::vector<std::vector<LuaLexFrame>> *expr, std::vector<asmjit::x86::Gp> *gps, lua_Scope *scope);
+void _ASM__bindArguments(std::vector<asmjit::x86::Gp> gprs, asmjit::InvokeNode *node);
+void _ASM__doCrash(uint64_t x);
 
-extern asmjit::x86::Builder *a;
+
+extern asmjit::x86::Compiler *a;
 extern CL_LocalsAllocator *LA;

@@ -6,7 +6,7 @@ set(CLUA_CORE_SRC
 	cltable.cpp
 	cleval.cpp
 	cljit.cpp
-	cloptimizer.cpp
+	# cloptimizer.cpp
 	clobject.cpp
 	clua.cpp
 	terminalbuff.cpp

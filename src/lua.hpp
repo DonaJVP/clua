@@ -123,6 +123,7 @@ enum lua_ErrSignals:uint64_t {
 	_lua_es_unknownFile = 20,
 	_lua_es_segmentationfault = 21,
 	_lua_es_illegalinstruction = 22,
+	_lua_es_compilerError = 23,
 	// Warnings
 	_lua_es_UnknownDataIdx = 6,
 	_lua_es_FutureCrashAtRuntime = 13,
@@ -166,7 +167,7 @@ struct lua_localSymbol {
 	uint8_t qID = 0;
 	uint8_t cacheReg = 0;
 	std::string id = "";
-	std::string availReg = "";
+	std::pair<asmjit::x86::Gp, asmjit::x86::Mem> located;
 	LuaType type = LuaUnknown;
 	uint64_t rawdata = 0;
 };
@@ -192,9 +193,8 @@ struct lua_Scope {
 	uint32_t count = 0;
 	uint32_t toEXbytes = 0;
 	_helperLua_ArgsPos argPos{0,0};
-	std::unordered_map<std::string, uint32_t> HottestVariables; // Top fourth hottest variables
+	std::unordered_map<std::string, int64_t> varPositions;
 	std::vector<std::pair<std::string, uint32_t>> HVtoCompiler;
-	static std::vector<lua_biOpCode> *updateHottestVariablesForKeys(lua_Scope *MAINSCOPE, std::vector<lua_biOpCode> *DTA);
 };
 
 

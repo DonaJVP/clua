@@ -1,5 +1,6 @@
 #pragma once
 
+#include <asmjit/x86/x86operand.h>
 #include <vector>
 #include <string>
 #include <cstdint>
@@ -99,6 +100,7 @@ enum _Lua_Lex_Keys {					// Lua Default	|	Addon				| Usable code for scripting |
     _L_CVT_DOUBLE           =   86,
     _L_CVT_INTEGER          =   87,
     _L_NOP					=	88,
+    _L_FIXEDADDRESS			=	89,
 };
 
 class lua_AddrPath;
@@ -215,7 +217,7 @@ struct lua_biOpCode {
     uint32_t size;
     lua_Expression p;
     void *ptr;
-    uint64_t toMemOffset;
+    int32_t toMemOffset;
     uint64_t V; 
     std::vector<std::string> nestedtoUpValues;
     lua_AddrPath *path;

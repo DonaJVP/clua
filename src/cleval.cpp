@@ -325,7 +325,7 @@ void _ASM__getContentsFromMGENERAL(TString *key, x86::Gp toGp, bool modify = fal
  * 2 = Needed direct pointer access
  */
 
-std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rScope) {
+std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rScope, lua_localSymbol **symT) {
     lua_Scope *scope = rScope;
     std::string symSTR = std::string(sym->data, sym->len);
     SymbolTable *symTable = &scope->symbols;
@@ -333,6 +333,7 @@ std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rS
     if (symTable)
         for (auto &i: *symTable) {
             if (i.second.id == symSTR) {
+                *symT = &i.second;
                 return &i.second.located;
             }
         }
@@ -347,7 +348,8 @@ std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rS
 std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua_Scope *actScope, uint32_t toModify) {
     //NOTE: Maybe replace x86::Gp with a asmjit::Operand argument for memory addresses
     std::string symSTR = std::string(sym->data, sym->len);
-    auto *HSV = _getActiveVariableInfo(sym, actScope);
+    lua_localSymbol *symT;
+    auto *HSV = _getActiveVariableInfo(sym, actScope, &symT);
     if (HSV->first == x86::cx) { //TODO: Search for another!
         delete HSV;
         _ASM__getContentsFromMGENERAL(sym, toGp, toModify);
@@ -369,6 +371,8 @@ std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua
             x = HSV->second;
         else
             x = Imm(0);
+        if (symT->cacheReg == UINT8_MAX)
+            return {x, true}; // emit untag
         return {x, false};
     }
 }
@@ -653,7 +657,10 @@ std::pair<bool, uint8_t> _CPP__emittedAnyOpcode(_Lua_Lex_Keys c) {
 bool _areThereNextValuesToGet(std::vector<LuaLexFrame> *vct, uint64_t pos) {
     try {
         LuaLexFrame &thing = vct->at(pos+1);
-        return true;
+        if (thing.key != _L_ON_TO_GO_END && thing.key != _L_OVERALLTYPECHECKER)
+            return true;
+        else
+            return false;
     } catch (std::out_of_range &e) {
         return false;
     }
@@ -673,6 +680,12 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
         try {
             actual = &vct->at(pos);
         } catch (std::out_of_range &e) {
+            if (pointer) {
+                x86::Mem mem;
+                mem.set_base(toRet);
+                mem.set_offset(0);
+                return mem;
+            }
             return toRet;
         }
         switch (actual->key) {
@@ -697,9 +710,9 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                         Label notTable = a->new_label();
                         Label exitGracefully = a->new_label();
                         _ASM__cmpVarType(toRet, LuaTable);
+                        a->jne(notTable);
                         _ASM__unmaskReg(toRet);
                         _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), toRet, pointer && !_areThereNextValuesToGet(vct, pos));
-                        a->jne(notTable);
                         a->jmp(exitGracefully);
                         a->bind(notTable);
                         _ASM__doCrash(_lua_es_UnknownDataIdx);
@@ -1034,7 +1047,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
             }
             case _L_PATH: {
                 x86::Gp path = a->new_gp64();
-                Operand rPathO = _ASM__getPathToSelGp(PTR->addr->getData(), op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : path, scope, (!_CPP__existsMoreOnWay(k, pos) && getPointerInsteadofRawD), true);
+                Operand rPathO = _ASM__getPathToSelGp(PTR->addr->getData(), op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : path, scope, (!_CPP__existsMoreOnWay(k, pos) && getPointerInsteadofRawD) || PTR->rawPointer, true);
                 if (rPathO.is_gp64() && rPathO.as<x86::Gp>() != path && op == _L_NONE) {
                     path = rPathO.as<x86::Gp>();
                     toRet = path;

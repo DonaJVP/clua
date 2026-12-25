@@ -532,6 +532,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                             }
                             sym.id = _LABEL->addr->getHeaderVarString();
                             sym.located = {x86::noReg, x86::Mem()};
+                            sym.cacheReg = UINT8_MAX;
                             startPoint->symbols.insert(std::pair<std::string, lua_localSymbol>(sym.id, sym));
                             startPoint->varPositions[sym.id] = sym.slot;
                             _current++;
@@ -1083,13 +1084,6 @@ static std::string dumpinf1(std::vector<LuaLexFrame> *c) {
     return q0;
 }
 
-uint32_t _stackframe_getMaxValue(uint64_t args) {
-    uint64_t _aRes = args*8;
-    uint64_t res = 16;
-    while (true) {
-        
-    }
-}
 
 class CL_ErrHandler: public ErrorHandler {
 public:
@@ -1110,9 +1104,8 @@ void _ASM__allocateArguments(x86::Compiler *cc, lua_Scope *scope, FuncNode *func
         lua_localSymbol *sym = &scope->symbols.at(i->first);
         x86::Gp arg = cc->new_gp64();
         if (offset < 2) {
-            func->set_arg(offset, arg);
+            func->set_arg(i->second/8, arg);
             sym->located.first = arg;
-            stackFrame0_TEST = arg;
         } else {
             x86::Mem stackMem;
             stackMem.set_base(mArg);

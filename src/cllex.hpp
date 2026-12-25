@@ -101,6 +101,7 @@ enum _Lua_Lex_Keys {					// Lua Default	|	Addon				| Usable code for scripting |
     _L_CVT_INTEGER          =   87,
     _L_NOP					=	88,
     _L_FIXEDADDRESS			=	89,
+    _L_ACCESSPOINTER		=	90, // &
 };
 
 class lua_AddrPath;
@@ -134,6 +135,7 @@ struct LuaLexFrame {
     bool local = false;
     bool declr = false;
     bool multipleway = false;
+    bool rawPointer = false;
     lua_AddrPath *addr = nullptr; // Same as the old EXPR_BRKT
     // Block part (Verify variables)
     std::string *debugSymbolLine = nullptr;

@@ -387,6 +387,7 @@ static std::vector<std::string> KEYWORDS = {
 	"cvt2i", // Convert To Integer
 	"nop",
 	"_CLUA@CTFUNCSEARCH", // flag
+	"&", // Flag
 };
 
 _Lua_Lex_Keys getKey(const std::string parameter) {
@@ -426,6 +427,7 @@ enum _parserClosureType {
 	INDEX,
 	OBJCONTROLNAME,
 	FPARENTHESES,
+	FFPARENTHESES,
 	NOTHING,
 };
 
@@ -497,6 +499,7 @@ bool shouldntSaveKey(_Lua_Lex_Keys k) {
 		case _L_TABLE_END:
 		case _L_CVT_DOUBLE:
 		case _L_CVT_INTEGER:
+		case _L_ACCESSPOINTER:
 		case _L_FIXEDADDRESS: {return true;}
 		default: {return false;}
 	}
@@ -521,6 +524,7 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 	std::string cache1;
 	_Lua_Lex_Keys cache2;
 	bool skipCheckFlag = false;
+	bool accessPointer = false;
 	// Attrib
 	LuaLexFrame data0;
 	// Closures
@@ -608,6 +612,9 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 						cache1.append(key);
 						break;
 					}
+					case COMMENT: {
+						break;
+					}
 					default: {
 						goto _upperPair;
 					}
@@ -630,7 +637,9 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 					buff.debugSymbolLine = debugAttrib;
 					buff.toTypeConvert = cache2;
 					buff.skipcheck = skipCheckFlag;
+					buff.rawPointer = accessPointer;
 					skipCheckFlag = false;
+					accessPointer = false;
 					cache2 = static_cast<_Lua_Lex_Keys>(0);
 					vct.push_back(buff);
 				}
@@ -651,15 +660,16 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 			if (getLatestClosure(closure) == STRING || getLatestClosure(closure) == COMMENT) {
 				if (k != _L_STRING_CTRL) {
 					cache1.append(key);
-					pos++;
-					continue;
 				} else {
-					if (getLatestClosure(closure) == COMMENT) {
-						pos++;
-						continue;
-					}
+					goto l_string_ctrl_cnt;
 				}
+				if (k == _L_NEWLINE) {
+					goto belowCNT;
+				}
+				pos++;
+				continue;
 			}
+			belowCNT:
 			if (!shouldntSaveKey(k)) {
 				pushNewLLF(vct, k);
 				modifyNextKey(&vct.back(), data0);
@@ -674,6 +684,10 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 				}
 				case _L_CVT_INTEGER: {
 					cache2 = _L_CVT_INTEGER;
+					break;
+				}
+				case _L_ACCESSPOINTER: {
+					accessPointer = !accessPointer;
 					break;
 				}
 				case _L_FIXEDADDRESS: {
@@ -720,6 +734,7 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 					break;
 				}
 				case _L_STRING_CTRL: {
+					l_string_ctrl_cnt:
 					if (getLatestClosure(closure) == STRING) {
 						closure.pop_back();
 						// Save string.
@@ -752,6 +767,16 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 					// Push extra.
 					pushNewLLF(vct, _L_F_ARGS_START);
 					closure.push_back(PARENTHESES);
+					break;
+				}
+				case _L_F_ARGS_START: {
+					closure.push_back(FFPARENTHESES);
+					break;
+				}
+				case _L_F_ARGS_END: {
+					if (getLatestClosure(closure) == FFPARENTHESES) {
+						closure.pop_back();
+					}
 					break;
 				}
 				case _L_TABLE_END: {
@@ -787,6 +812,10 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 							break;
 						}
 						case FPARENTHESES: {
+							pushNewLLF(vct, k);
+							break;
+						}
+						case FFPARENTHESES: {
 							pushNewLLF(vct, k);
 							break;
 						}

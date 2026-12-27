@@ -648,7 +648,7 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
                                 data = lua_aMakeVarDouble(val);
                             } else {
                                 int value_ = std::stoi(std::string(value._data.begin(), value._data.end()));
-                                data = lua_makeVar(reinterpret_cast<void*>((uintptr_t)((uint64_t(0x0000000000000000ULL)) & value_)), LuaInteger);
+                                data = lua_makeVar(reinterpret_cast<void*>((uintptr_t)((uint64_t(0x0000000000000000ULL)) | value_)), LuaInteger);
                             }
                             break;
                         }

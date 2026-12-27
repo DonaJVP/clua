@@ -519,11 +519,11 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
         switch (opcode) {
             case _L_OR: {
                 //a->or_(op0, op0, op1); // Returns corrupted data when both has data.
-                Label _jmpIfZero = a->new_label();
+                Label _jmpIfNZero = a->new_label();
                 a->test(op0, op0);
-                a->jz(_jmpIfZero);
+                a->jnz(_jmpIfNZero);
                 a->mov(op0, op1);
-                a->bind(_jmpIfZero);
+                a->bind(_jmpIfNZero);
                 return op0;
             }
             case _L_NOT: {

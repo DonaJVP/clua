@@ -925,7 +925,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                 break;
             }
             case _L_EXPRESSION: {
-                asmjit::Operand res = CLUA_EvalExprNReturn(&PTR->EXPR.at(0), scope, {op == _L_NONE, op == _L_NONE ? toRet : _ASMH__allocNewRegIfNeeded(&toRet)}, getPointerInsteadofRawD && _CPP__areThereOpInstruction(k, pos+1).first, _CPP__areThereOpInstruction(k, pos+1).first);
+                asmjit::Operand res = CLUA_EvalExprNReturn(&PTR->EXPR.at(0), scope, {op == _L_NONE, op != _L_NONE ? toRet : _ASMH__allocNewRegIfNeeded(&toRet)}, getPointerInsteadofRawD && _CPP__areThereOpInstruction(k, pos+1).first, _CPP__areThereOpInstruction(k, pos+1).first);
                 if (op != _L_NONE) {
                     // Prefer specialValue rather than toRet... If specialValue aren't empty
                     asmjit::Reg resNow = _ASM__runOpCode(op, specialValue.first ? specialValue.second : toRet, res.as<Reg>());

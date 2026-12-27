@@ -1047,9 +1047,13 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                         if (rpath.is_mem()) {
                             a->emit(x86::Inst::kIdMov, path, rpath); // Always indexed in x86::Compiler mode
                         } else {
-                            _ASM__unmaskReg(path);
+							if (!rpath.is_gp64()) {
+								abort();
+							}
+							if (path == rpath.as<x86::Gp>())
+								_ASM__unmaskReg(rpath.as<x86::Gp>());
                         }
-                        a->invoke(Out(func), path, sign);
+                        a->invoke(Out(func), rpath.as<x86::Gp>(), sign);
                         _ASM__bindArguments(gprs, func);
                     }
                 }
@@ -1080,7 +1084,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                 Operand rPathO = _ASM__getPathToSelGp(PTR->addr->getData(), op == _L_NONE ? _ASMH__allocNewRegIfNeeded(&toRet) : path, scope, (!_CPP__existsMoreOnWay(k, pos) && getPointerInsteadofRawD) || PTR->rawPointer, true);
                 if (rPathO.is_gp64() && rPathO.as<x86::Gp>() != path && op == _L_NONE) {
                     path = rPathO.as<x86::Gp>();
-                    toRet = path;
+					toRet = path;
                     lastOperandIsLocal = true;
                 }
                 if (rPathO.is_mem()) { // Local

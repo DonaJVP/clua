@@ -562,6 +562,19 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                     op.path = _FRM.addr;
                     op.ATR = _FRM.ATTRIB;
                     op._F_LOCAL = _FRM.local;
+					if (_FRM.local) {
+						size_t slot = (_LastBLOCK->base_slot+_LastBLOCK->count+1)*8;
+						_LastBLOCK->count++;
+						lua_localSymbol sym;
+						sym.id = _FRM.addr->getHeaderVarString();
+						sym.qID = 2;
+						sym.located = {x86::noReg, x86::Mem()};
+						sym.slot = slot;
+						_LastBLOCK->symbols.insert({sym.id, sym});
+						if (slot >= to_reserv)
+							to_reserv = slot;
+						op.toMemOffset = slot;
+					}
                     opcodes.push_back(op);
                 } else {
                     // How tf did this occur?
@@ -1500,7 +1513,16 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                 bundleFunc->set_arg(1, r1);
                 bundleFunc->set_arg(2, r2);
                 bundleFunc->set_ret(0, ret);
-                Operand path = _ASM__getPathToSelGp(opcode->path->getData(), r0, nowScope, true);
+				Operand path = opcode->_F_LOCAL ? x86::Mem() : _ASM__getPathToSelGp(opcode->path->getData(), r0, nowScope, true);
+				if (opcode->_F_LOCAL) {
+					x86::Mem slot;
+					slot.set_base(virtualMemoryRegister);
+					slot.set_offset(opcode->toMemOffset);
+					path = slot;
+					lua_localSymbol *sym = acquireVariableFromExtensionsPtr(opcode->path->getHeaderVarString(), nowScope);
+					sym->located.second = slot;
+					sym->located.first = ret; // Do not waste instructions.
+				}
                 cc.emit(x86::Inst::kIdMov, path, ret);
                 break;
             }
@@ -1556,11 +1578,20 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                     } else {
                         // Normal calls...
                         x86::Gp addr = cc.new_gp64();
-                        asmjit::Operand rAddr = CLUA_EvalExprNReturn(&opcode->LLF, nowScope, {true, addr});
+                        asmjit::Operand rAddr = CLUA_EvalExprNReturn(&opcode->LLF, nowScope, {false, addr});
                         _ASM__constructArgsCall(&opcode->p, &args, nowScope);
                         InvokeNode *node;
-                        a->shl(rAddr.as<x86::Gp>(), 16);
-                        a->shr(rAddr.as<x86::Gp>(), 16);
+						lua_localSymbol *sym = acquireVariableFromExtensionsPtr(std::string(opcode->LLF.at(0)._data.begin(), opcode->LLF.at(0)._data.end()), nowScope);
+						if (sym->qID == 3) {
+							// Transform rAddr to be a register.
+							cc.emit(x86::Inst::kIdMov, addr, rAddr);
+							rAddr = addr;
+							a->shl(rAddr.as<x86::Gp>(), 16);
+							a->shr(rAddr.as<x86::Gp>(), 16);
+							delete sym; // new lua_localSymbol
+						} else {
+							// rAddr is already a Register
+						}
                         cc.invoke(Out(node), rAddr.as<x86::Gp>(), FuncSignature::build<uint64_t, uint64_t, uint64_t, uint64_t>());
                         _ASM__bindArguments(args, node);
                     }

@@ -531,7 +531,7 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
 				Label _final = a->new_label();
 				a->test(op0, op0);
 				a->jnz(_jmpIfNZero);
-				a->xor_(op0, op0);
+				// a->xor_(op0, op0);
 				a->jmp(_final);
 				a->bind(_jmpIfNZero);
 				a->mov(op0, op1);

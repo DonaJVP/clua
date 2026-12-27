@@ -348,6 +348,10 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
         }
         // Secondary
         switch (_FRM.key) {
+			case _L_DECLINEVARSAVE: {
+				_LastBLOCK->saveVarsACT = false;
+				break;
+			}
             case _L_NOP: {
                 lua_biOpCode nop;
                 nop.OPCODE = l_b_o_c_NOP;
@@ -415,6 +419,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                         o.slot = slot;
                         o.qID = 2;
                         o.id = std::string(HEADER._data.begin(), HEADER._data.end());
+						o.located = {x86::noReg, x86::Mem()};
                         _LastBLOCK->symbols.insert(std::pair<std::string, lua_localSymbol>(std::string(HEADER._data.begin(), HEADER._data.end()), o));
                         _m_offset = slot;
                         if (slot >= to_reserv)
@@ -424,6 +429,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                         c.OPCODE = l_b_o_c_STO;
                         c.p = _FRM.EXPR;
                         c.toMemOffset = _m_offset;
+						c.ptr = &(_LastBLOCK->symbols.at(std::string(HEADER._data.begin(), HEADER._data.end())).id);
                         opcodes.push_back(c);
                     } else {
                         uint64_t _startpointmem = 0;
@@ -436,6 +442,7 @@ std::vector<lua_biOpCode> lua_B_F_OP(std::vector<LuaLexFrame> *Keys, uint32_t *p
                             lua_localSymbol o;
                             o.slot = slot-8;
                             o.qID = 2;
+							o.located = {x86::noReg, x86::Mem()};
                             o.id = std::string(HEADER._data.begin(), HEADER._data.end());
                             _LastBLOCK->symbols.insert(std::pair<std::string, lua_localSymbol>(std::string(HEADER._data.begin(), HEADER._data.end()), o));
                             if (slot >= to_reserv)
@@ -1211,6 +1218,14 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                 x86::Gp varAddr = cc.new_gp64();
                 Operand rVarAddr = _ASM__getPathToSelGp(&opcode->LLF, varAddr, nowScope, true);
                 // Maybe it is a local, or either way it is a m_general variable (Must do not emerge both)
+				// Check if it are a register (So if it are a general variable, modify it.)
+				lua_localSymbol *sym = acquireVariableFromExtensionsPtr(std::string(opcode->LLF.at(0)._data.begin(), opcode->LLF.at(0)._data.end()), nowScope);
+				if (sym->slot == 0 && rVarAddr.is_gp64()) {
+					delete sym;
+					x86::Mem X;
+					X.set_base(rVarAddr.as<x86::Gp>());
+					rVarAddr = X;
+				}
                 asmjit::Operand data = CLUA_EvalExprNReturn(&opcode->p.at(0), nowScope, {false, x86::noReg});
                 // Keep it simple.
                 if (!data.is_gp64() && !data.is_vec128()) {
@@ -1440,6 +1455,14 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                 noBind:
                 closures.pop_back();
                 scopeBlocks.pop_back();
+				if (nowScope->saveVarsACT) {
+					for (std::set<std::string>::iterator i = nowScope->saveVars.begin(); i != nowScope->saveVars.end(); i++) {
+						std::string varName = *i;
+						lua_localSymbol *sym = acquireVariableFromExtensionsPtr(*i, nowScope);
+						cc.emit(x86::Inst::kIdMov, sym->located.second, sym->located.first);
+						sym->located.first = x86::noReg;
+					}
+				}
                 nowScope = nowScope->rSCOPE;
                 break;
             }
@@ -1450,10 +1473,16 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                 x86::Mem slot;
                 slot.set_base(virtualMemoryRegister);
                 slot.set_offset(opcode->toMemOffset);
+				if (rData.is_imm() && rData.as<Imm>().value() > PTRMASK) {
+					x86::Gp toM = cc.new_gp64();
+					cc.emit(x86::Inst::kIdMov, toM, rData);
+					rData = toM;
+				}
                 cc.emit(x86::Inst::kIdMov, slot, rData);
                 // Save
-                lua_localSymbol *sym = acquireVariableFromExtensionsPtr((TString*)opcode->ptr, nowScope);
+                lua_localSymbol *sym = acquireVariableFromExtensionsPtr(*(std::string*)opcode->ptr, nowScope);
                 sym->located.second = slot;
+				// sym->located.first = XX // TODO: Sync this key.
                 break;
             }
             case l_b_o_c_FUN: {

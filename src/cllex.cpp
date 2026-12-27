@@ -388,6 +388,7 @@ static std::vector<std::string> KEYWORDS = {
 	"nop",
 	"_CLUA@CTFUNCSEARCH", // flag
 	"&", // Flag
+	"_CLUA@DONOTSAVEVARIABLES",
 };
 
 _Lua_Lex_Keys getKey(const std::string parameter) {

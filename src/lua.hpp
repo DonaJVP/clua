@@ -33,6 +33,7 @@
 #include <string>
 #include <sys/ucontext.h>
 #include <unordered_map>
+#include <set>
 #include <mutex>
 
 // Converted from Stack to Tree-walk
@@ -184,6 +185,7 @@ struct lua_Scope {
 	size_t base_slot = 0;
 	bool _001; // Inside a function, should request to save to UpValues, this should be done after general function generation.
 	bool _002; // Inside main script stack
+	bool saveVarsACT = true;
 	/*
 	 * 0 = Script
 	 * 1..N = Scopes
@@ -195,6 +197,7 @@ struct lua_Scope {
 	_helperLua_ArgsPos argPos{0,0};
 	std::unordered_map<std::string, int64_t> varPositions;
 	std::vector<std::pair<std::string, uint32_t>> HVtoCompiler;
+	std::set<std::string> saveVars;
 };
 
 

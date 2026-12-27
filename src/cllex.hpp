@@ -102,6 +102,7 @@ enum _Lua_Lex_Keys {					// Lua Default	|	Addon				| Usable code for scripting |
     _L_NOP					=	88,
     _L_FIXEDADDRESS			=	89,
     _L_ACCESSPOINTER		=	90, // &
+	_L_DECLINEVARSAVE		=	91,
 };
 
 class lua_AddrPath;

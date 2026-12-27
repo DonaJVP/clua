@@ -1111,7 +1111,10 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                         gen0 = path;
                         break;
                     }
-                    default: { }
+                    default: {
+						gen0 = path;
+						break;
+					}
                 }
                 if (op != _L_NONE) {
                     asmjit::Reg res = _ASM__runOpCode(op, specialValue.first ? specialValue.second : _ASMH__allocNewRegIfNeeded(&toRet), gen0, specialValue.first || !lastOperandIsLocal, !cvt);
@@ -1130,7 +1133,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                         x86::Gp resGp = x86::Gp::make_r64(res.id());
                         if (resGp != toRet) {
                             if (!_CPP__areThereOpInstruction(k, pos+1).first && saveSpecificallyTo.first) {
-                                a->mov(saveSpecificallyTo.second, resGp);
+								a->mov(saveSpecificallyTo.second, resGp);
                             } else {
                                 if (!_CPP__areThereOpInstruction(k, pos+1).first) {
                                     a->mov(_ASMH__allocNewRegIfNeeded(&toRet), resGp);

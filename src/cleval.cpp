@@ -325,7 +325,7 @@ void _ASM__getContentsFromMGENERAL(TString *key, x86::Gp toGp, bool modify = fal
  * 2 = Needed direct pointer access
  */
 
-std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rScope, lua_localSymbol **symT) {
+std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rScope, lua_localSymbol **symT, bool &ooos) {
     lua_Scope *scope = rScope;
     std::string symSTR = std::string(sym->data, sym->len);
     SymbolTable *symTable = &scope->symbols;
@@ -341,6 +341,7 @@ std::pair<x86::Gp, x86::Mem> *_getActiveVariableInfo(TString *sym, lua_Scope *rS
         return new std::pair<x86::Gp, x86::Mem>({x86::Gp(x86::cx), x86::Mem()});
     symTable = scope->rSCOPE ? &scope->rSCOPE->symbols : nullptr;
     scope = scope->rSCOPE;
+	ooos = true;
     goto _CNT_;
 }
 
@@ -349,7 +350,8 @@ std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua
     //NOTE: Maybe replace x86::Gp with a asmjit::Operand argument for memory addresses
     std::string symSTR = std::string(sym->data, sym->len);
     lua_localSymbol *symT;
-    auto *HSV = _getActiveVariableInfo(sym, actScope, &symT);
+	bool outOfOriginalScope = false;
+    auto *HSV = _getActiveVariableInfo(sym, actScope, &symT, outOfOriginalScope);
     if (HSV->first == x86::cx) { //TODO: Search for another!
         delete HSV;
         _ASM__getContentsFromMGENERAL(sym, toGp, toModify);
@@ -365,12 +367,25 @@ std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua
         // Impossible anyways if that are out of our range.
         // toModify bool will be ignored in this case.
         Operand x;
-        if (HSV->first != x86::noReg) {
-            x = HSV->first;
-        } else if (HSV->second.has_base())
-            x = HSV->second;
-        else
-            x = Imm(0);
+		if (HSV->first == x86::noReg) {
+			if (!HSV->second.has_base()) {
+				x = Imm(0);
+				goto finishedLine;
+			}
+			if (!outOfOriginalScope) {
+				x86::Gp hsv_target = a->new_gp64();
+				a->emit(x86::Inst::kIdMov, hsv_target, HSV->second);
+				HSV->first = hsv_target;
+				x = hsv_target;
+				if (actScope->saveVars.find(symSTR) == actScope->saveVars.end() && actScope->saveVarsACT)
+					actScope->saveVars.emplace(symSTR);
+			} else {
+				x = HSV->second;
+			}
+		} else {
+			x = HSV->first;
+		}
+		finishedLine:
         if (symT->cacheReg == UINT8_MAX)
             return {x, true}; // emit untag
         return {x, false};
@@ -680,12 +695,12 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
         try {
             actual = &vct->at(pos);
         } catch (std::out_of_range &e) {
-            if (pointer) {
+            /*if (pointer) {
                 x86::Mem mem;
                 mem.set_base(toRet);
                 mem.set_offset(0);
                 return mem;
-            }
+            }*/ // Should go to somewhere else, not here.
             return toRet;
         }
         switch (actual->key) {
@@ -1054,7 +1069,10 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                     lastOperandIsLocal = true;
                 }
                 if (rPathO.is_mem()) { // Local
-                    a->emit(x86::Inst::kIdMov, path, rPathO);
+                    a->emit(x86::Inst::kIdMov, _CPP__existsMoreOnWay(k, pos) ? path : _ASMH__allocNewRegIfNeeded(&toRet), rPathO);
+					if (toRet == x86::noReg) {
+						toRet = path;
+					}
                 } else {
                     if (noTag || (static_cast<_Lua_Lex_Keys>(PTR->toTypeConvert) == _L_CVT_DOUBLE || static_cast<_Lua_Lex_Keys>(PTR->toTypeConvert) == _L_CVT_INTEGER))
                         _ASM__unmaskReg(path);

@@ -513,7 +513,7 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
             _ASM__GPR_Proc(op0, op1, static_cast<_Lua_Lex_Keys>(opcode));
         }
         return op0r;
-    } else if (oQ == 15 || oQ == 21) {
+    } else if (oQ == 15 || oQ == 21 || oQ == 12) {
         x86::Gp op0 = x86::Gp::make_r64(op0r.id());
         x86::Gp op1 = x86::Gp::make_r64(op1r.id());
         switch (opcode) {
@@ -526,6 +526,18 @@ Reg _ASM__runOpCode(uint64_t rawOpcode, Reg op0r, Reg op1r, bool check0 = true, 
                 a->bind(_jmpIfNZero);
                 return op0;
             }
+			case _L_AND: {
+				Label _jmpIfNZero = a->new_label();
+				Label _final = a->new_label();
+				a->test(op0, op0);
+				a->jnz(_jmpIfNZero);
+				a->xor_(op0, op0);
+				a->jmp(_final);
+				a->bind(_jmpIfNZero);
+				a->mov(op0, op1);
+				a->bind(_final);
+				return op0;
+			}
             case _L_NOT: {
                 /// !!! NOT USED!
                 return op0;
@@ -663,6 +675,9 @@ std::pair<bool, uint8_t> _CPP__emittedAnyOpcode(_Lua_Lex_Keys c) {
     if (oQ > 28 && oQ < 34) {
         return {true, 2}; // String/Booleans operators.
     }
+    if (oQ == 12) {
+		return {true, 2}; // _L_AND : Boolean
+	}
     if (oQ == 15 || oQ == 21) {
         return {true, 3};
     }

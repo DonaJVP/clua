@@ -38,6 +38,7 @@ static std::pair<bool, bool> _chars_is_numb(std::string numb) {
 			case '9': {_done = true; break;};
 			case '0': {_done = true; break;};
 			case '.': { if (!_dot) _dot = true; else { _done = false; break; } break; };
+			case '-': {_done = true; break;};
 			default: {
 				if (!_done) {
 					return {_done, _dot};
@@ -207,6 +208,14 @@ std::vector<std::string> LuaLex::ParserFirstStage(std::vector<uint8_t> data) {
 		if (byte == 0x2E) {
 			if (_is_numb(_seekNextByte(data, &pos))) {
 				// A floating value
+				cache.push_back(byte);
+				pos++;
+				continue;
+			}
+		}
+		if (byte == 0x2D) {
+			auto pos2 = pos - 2;
+			if (_is_numb(_seekNextByte(data, &pos)) && !_is_numb(_seekNextByte(data, &(pos2)))) {
 				cache.push_back(byte);
 				pos++;
 				continue;

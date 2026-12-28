@@ -780,6 +780,9 @@ LuaLexFrame getExprValue(std::vector<LuaLexFrame> *k, uint32_t *pos, lua_Scope *
             continue;
         }
         switch (cache0.key) {
+			case _L_TABLE: {
+				return cache0;
+			}
             case _L_FALSE: {
                 getted = cache0;
                 break;
@@ -791,7 +794,7 @@ LuaLexFrame getExprValue(std::vector<LuaLexFrame> *k, uint32_t *pos, lua_Scope *
             case _L_PATH: {
                 vnm = true;
                 if (_returnEmptyIfVariables) {
-                    return LuaLexFrame(_L_NONE);
+                    return LuaLexFrame(_L_NOP);
                 } else {
                     //TODO: Compute manually those variables.
                 }
@@ -799,7 +802,7 @@ LuaLexFrame getExprValue(std::vector<LuaLexFrame> *k, uint32_t *pos, lua_Scope *
             }
             case _L_EXPRESSION: {
                 uint32_t _0 = 0;
-                LuaLexFrame f = getExprValue(k, &_0, scope, _returnEmptyIfVariables);
+                LuaLexFrame f = getExprValue(k, pos, scope, _returnEmptyIfVariables);
                 getted = f;
                 break;
             }

@@ -510,6 +510,7 @@ bool shouldntSaveKey(_Lua_Lex_Keys k) {
 		case _L_CVT_DOUBLE:
 		case _L_CVT_INTEGER:
 		case _L_ACCESSPOINTER:
+		case _L_ON_TO_GO_P:
 		case _L_FIXEDADDRESS: {return true;}
 		default: {return false;}
 	}
@@ -662,7 +663,7 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 				data0.ATTRIB = 0xFF;
 			}
 			if (k == _L_ON_TO_GO_P) {
-				k = _L_ON_TO_GO;
+				//k = _L_ON_TO_GO;
 				data0.ATTRIB = 1;
 				closure.push_back(INDEX);
 			}
@@ -688,6 +689,12 @@ std::vector<LuaLexFrame> _ParseSecondStage(std::vector<std::string> data) {
 			}
 			// Update closures and many more.
 			switch (k) {
+				case _L_ON_TO_GO_P: {
+					pushNewLLF(vct, _L_ON_TO_GO); // Seems horrible but atleast works
+					pushNewLLF(vct, _L_ON_TO_GO);
+					modifyNextKey(&vct.back(), data0);
+					break;
+				}
 				case _L_CVT_DOUBLE: {
 					cache2 = _L_CVT_DOUBLE;
 					break;

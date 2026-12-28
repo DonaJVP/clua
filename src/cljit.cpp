@@ -1126,6 +1126,7 @@ void _ASM__allocateArguments(x86::Compiler *cc, lua_Scope *scope, FuncNode *func
         if (offset < 2) {
             func->set_arg(i->second/8, arg);
             sym->located.first = arg;
+			sym->cacheReg = UINT8_MAX;
         } else {
             x86::Mem stackMem;
             stackMem.set_base(mArg);

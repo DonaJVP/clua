@@ -379,6 +379,7 @@ std::pair<Operand, bool> _ASM__searchSymbolToUse(x86::Gp toGp, TString *sym, lua
 				x = hsv_target;
 				if (actScope->saveVars.find(symSTR) == actScope->saveVars.end() && actScope->saveVarsACT)
 					actScope->saveVars.emplace(symSTR);
+				
 			} else {
 				x = HSV->second;
 			}
@@ -704,8 +705,6 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
     uint64_t pos = 0;    
     uint64_t superMode = 0; // How we should interpret the value for expr brkt
     x86::Gp toRet = RN;
-    bool neededUnmask = false;
-    
     while (true) {
         try {
             actual = &vct->at(pos);
@@ -721,7 +720,7 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
         switch (actual->key) {
             case _L_VARNAME: {
                 if (!gotFirst) {
-                    std::pair<Operand, bool> res = _ASM__searchSymbolToUse(RN, (TString*)actual->a, aSCP, pointer && !_areThereNextValuesToGet(vct, pos)); 
+                    std::pair<Operand, bool> res = _ASM__searchSymbolToUse(RN, (TString*)actual->a, aSCP, pointer && !_areThereNextValuesToGet(vct, pos));
                     if (res.first.is_mem())
                         if (_areThereNextValuesToGet(vct, pos)) {
                             a->emit(pointer ? x86::Inst::kIdLea : x86::Inst::kIdMov, toRet, res.first);
@@ -730,25 +729,15 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                     else
                         toRet = res.first.as<x86::Gp>();
                     gotFirst = true;
-                    neededUnmask = res.second;
                 } else {
                     if (!continuity) {
                         m_LuaErrorHandler->reportError(_lua_es_BadSyntax, (uint64_t)actual->debugSymbolLine, "Expected '.' to continue table searching but found nothing.");
                         _ASM__insertNull(toRet);
                         goto _RET;
                     } else {
-                        Label notTable = a->new_label();
-                        Label exitGracefully = a->new_label();
-                        _ASM__cmpVarType(toRet, LuaTable);
-                        a->jne(notTable);
-                        _ASM__unmaskReg(toRet);
-                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), toRet, pointer && !_areThereNextValuesToGet(vct, pos));
-                        a->jmp(exitGracefully);
-                        a->bind(notTable);
-                        _ASM__doCrash(_lua_es_UnknownDataIdx);
-                        a->bind(exitGracefully);
+                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(false, std::pair<x86::Gp, TString*>(x86::noReg, (TString*)actual->a)), RN, pointer && !_areThereNextValuesToGet(vct, pos));
+						toRet = RN;
                     }
-                    neededUnmask = true;
                 } 
                 break;
             }
@@ -758,16 +747,54 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                 } else if (actual->ATTRIB == 0xFF) {
                     // Object calling.
                     continuity = true;
-                } else {
-                    m_LuaErrorHandler->reportError(_lua_es_BadSyntax, 0, "Unexpected reading!");
-                    _ASM__insertNull(RN);
                 }
+                if (continuity) {
+					// Set toRet ready for index
+					if (pos >= 1) {
+						TString *pathSide;
+						lua_localSymbol *CCT = nullptr;
+						bool notused;
+						std::pair<x86::Gp, x86::Mem> *avi;
+						LuaLexFrame *frameB = nullptr;
+						try {
+							frameB = &vct->at(pos - 1);
+						} catch (std::out_of_range &e) {
+							m_LuaErrorHandler->reportError(_lua_es_BadSyntax, 0, "Unexpected reading!");
+							_ASM__insertNull(RN);
+							goto shouldNOTunmask;
+						}
+						// Classify it
+						if (frameB->key == _L_EXPRESSION_BRKT) {
+							goto shouldUnmask;
+						} else if (frameB->key == _L_VARNAME) {
+							pathSide = (TString*)frameB->a;
+						} else if (frameB->key == _L_ON_TO_GO) {
+							// What the actual hell?
+							_ASM__insertNull(RN);
+							goto shouldUnmask;
+						}
+						if (pos < 2) {
+							avi = _getActiveVariableInfo(pathSide, aSCP, &CCT, notused);
+							if (CCT && CCT->qID != 3) {
+								if (CCT->cacheReg != UINT8_MAX) {
+									goto shouldNOTunmask;
+								} else {
+									CCT->cacheReg = 0;
+									CCT->located.first = toRet;
+								}
+							} else {
+								// delete CCT;
+							}
+						}
+						shouldUnmask:
+						_ASM__unmaskReg(toRet);
+						shouldNOTunmask:
+						__asm__("nop");
+					}
+				}
                 break;
             }
             case _L_EXPRESSION_BRKT: {
-                if (neededUnmask)
-                    _ASM__unmaskReg(toRet); // table*
-                neededUnmask = false;
                 x86::Gp res_ = a->new_gp64();
                 x86::Gp res;
                 Operand resRaw = CLUA_EvalExprNReturn(&actual->EXPR_BRKT, aSCP, std::pair<bool, x86::Gp>(true, res_), pointer && !_areThereNextValuesToGet(vct, pos));
@@ -811,12 +838,14 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                             res = res_;
                         }
                         l_intNoUnmask:
-                        _ASM__getFromTableIndex(1, toRet, 0, res, 0, toRet, pointer && !_areThereNextValuesToGet(vct, pos));
+                        _ASM__getFromTableIndex(1, toRet, 0, res, 0, RN, pointer && !_areThereNextValuesToGet(vct, pos));
+						toRet = RN;
                         break;
                     }
                     case _L_STRING2: {
                         _ASM__unmaskReg(res);
-                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(res, nullptr)), toRet, pointer && !_areThereNextValuesToGet(vct, pos));
+                        _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(res, nullptr)), RN, pointer && !_areThereNextValuesToGet(vct, pos));
+						toRet = RN;
                         break;
                     }
                     default: {
@@ -1116,7 +1145,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                         break;
                     }
                     default: {
-						gen0 = path;
+						gen0 = rPathO.is_gp64() ? rPathO.as<x86::Gp>() : x86::Gp();
 						break;
 					}
                 }

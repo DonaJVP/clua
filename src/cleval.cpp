@@ -259,7 +259,7 @@ void _ASMH__rs_searchInTable(x86::Gp X, std::pair<bool, std::pair<x86::Gp, TStri
     x86::Gp tstring = a->new_gp64(); // idk
     x86::Gp rawKey;
     if (key.first)
-        a->mov(keyContainer0, key.second.first);
+        a->mov(keyContainer0, x86::qword_ptr(key.second.first));
     else
         a->mov(keyContainer0, key.second.second->IDX);
     if (!pointer) {
@@ -748,7 +748,7 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                     // Object calling.
                     continuity = true;
                 }
-                if (continuity) {
+                // if (continuity) {
 					// Set toRet ready for index
 					if (pos >= 1) {
 						TString *pathSide;
@@ -773,6 +773,7 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
 							_ASM__insertNull(RN);
 							goto shouldUnmask;
 						}
+						
 						if (pos < 2) {
 							avi = _getActiveVariableInfo(pathSide, aSCP, &CCT, notused);
 							if (CCT && CCT->qID != 3) {
@@ -791,7 +792,7 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
 						shouldNOTunmask:
 						__asm__("nop");
 					}
-				}
+				// }
                 break;
             }
             case _L_EXPRESSION_BRKT: {
@@ -838,11 +839,14 @@ asmjit::Operand _ASM__getPathToSelGp(std::vector<LuaLexFrame> *vct, x86::Gp RN, 
                             res = res_;
                         }
                         l_intNoUnmask:
+                        if (superMode == _L_STRING2)
+							goto string2_ref;
                         _ASM__getFromTableIndex(1, toRet, 0, res, 0, RN, pointer && !_areThereNextValuesToGet(vct, pos));
 						toRet = RN;
                         break;
                     }
                     case _L_STRING2: {
+						string2_ref:
                         _ASM__unmaskReg(res);
                         _ASMH__rs_searchInTable(toRet, std::pair<bool, std::pair<x86::Gp, TString*>>(true, std::pair<x86::Gp, TString*>(res, nullptr)), RN, pointer && !_areThereNextValuesToGet(vct, pos));
 						toRet = RN;
@@ -925,7 +929,7 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                 }
             } else {
                 if (saveSpecificallyTo.first && !dataContainer.is_none()) {
-                    a->emit(x86::Inst::kIdMov, toRet, dataContainer);
+                    a->emit(x86::Inst::kIdMov, saveSpecificallyTo.second, dataContainer);
                     dataContainer = Operand();
                     return toRet;
                 } else if (saveSpecificallyTo.first && saveSpecificallyTo.second != toRet) { // Concat may modify this value..

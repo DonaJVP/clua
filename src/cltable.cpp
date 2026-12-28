@@ -332,6 +332,7 @@ LuaLexFrame makeSingleTable(std::vector<LuaLexFrame> *vct, uint32_t *pos) {
                 break;
             }
             case _L_TABLE_START: {
+				*pos = *pos + 1;
                 tableVec->push_back(makeSingleTable(vct, pos));
                 *pos = *pos + 1; // Ignore _L_TABLE_END instruction.
                 break;
@@ -385,6 +386,7 @@ LuaLexFrame makeSingleTable(std::vector<LuaLexFrame> *vct, uint32_t *pos) {
         }
         *pos = *pos + 1;
     }
+    toRet.EXPR_BRKT = *tableVec;
     return toRet;
 }
 
@@ -585,6 +587,7 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
     if (!_canBuildTable(vct))
         return {false, nullptr};
     // HEADER
+	std::cout << "NEW TABLE PROC SIZE = " << std::dec << vct->size() << std::endl;
     lua_Scope *scope = (lua_Scope*)argPtr0;
     bool status = true;
     lua_Table *bTable = new lua_Table();
@@ -631,6 +634,12 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
                 // Must be a indexer at all... lVarControl.cpp
                 uint32_t _pos = 0;
                 LuaLexFrame value = getExprValue(&packet->EXPR.at(0), &_pos, nullptr, true);
+				std::cout << std::string(vSlot->data, vSlot->len) << std::dec << " to data = (";
+				for (LuaLexFrame &i: packet->EXPR.at(0)) {
+					std::cout << " $" << i.key;
+				}
+				std::cout << ")" << std::endl;
+				std::cout << "Selected for " << std::string(vSlot->data, vSlot->len) << std::dec << ": " << value.key << std::endl;
                 Values data = 0x0000000000000000ULL; // Make default: NIL
                 if (value.key != _L_NONE) {
                     switch (value.key) {
@@ -660,7 +669,20 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
                             data = 0x0000000000000000ULL;
                             break;
                         }
+						case _L_TABLE: {
+							std::cout << packet->EXPR.at(0).size() << std::endl;
+							// abort();
+							std::pair<bool, lua_Table*> tData = _LTABLE_HELPER__buildTable(&packet->EXPR.at(0).back().EXPR_BRKT, argPtr0);
+							if (tData.first) {
+								data = (uint64_t)0x7FF5000000000000ULL | (uint64_t)tData.second;
+							} else {
+								// Put this to somewhere else.
+								return {false, nullptr};
+							}
+							break;
+						}
                         default: {
+							std::cout << std::string(vSlot->data, vSlot->len) << ": Unknown value found: " << value.key << std::endl;
                             break;
                         }
                     }
@@ -668,6 +690,7 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
                     return {false, nullptr};
                 }
                 // Save statement.
+                std::cout << "DEFINED: " << std::string(vSlot->data, vSlot->len) << " = " << std::hex << data << std::endl;
                 _F_ASM_NOTGUARANTEED_SETVALUE(bTable, vSlot, data);
                 break;
             }
@@ -764,6 +787,7 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
                 }
                 // // // PROCEED // // //
                 if (_canBuildTable(&packet->EXPR_BRKT)) {
+					// abort();
                     std::pair<bool, lua_Table*> k = _LTABLE_HELPER__buildTable(&packet->EXPR_BRKT, argPtr0);
                     bTable->array[counter] = lua_makeVar(k.second, LuaTable);
                     bTable->used_on_amap++;
@@ -779,6 +803,7 @@ std::pair<bool, lua_Table*> _LTABLE_HELPER__buildTable(std::vector<LuaLexFrame> 
         }
         pos++;
     }
+    std::cout << "NEW TABLE END" << std::endl;
     return {status, bTable};
 }
 

@@ -16,6 +16,7 @@ set(CLUA_CORE_SRC
 )
 set(CLUA_LIB_HEADERS
 	lua.hpp
+	clua.hpp
 )
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${ASMJIT_INCLUDE_DIRS})

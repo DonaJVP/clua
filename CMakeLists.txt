@@ -34,7 +34,7 @@ endif(LUA_ANSI)
 # COMMON_CFLAGS has no effect without this line
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${COMMON_CFLAGS}")
 set(ASMJIT_STATIC TRUE CACHE BOOL "Build AsmJit static library")
-add_subdirectory(lib/asmjit)
+add_subdirectory(asmjit)
 
 add_subdirectory(src build)
 

@@ -679,7 +679,7 @@ std::pair<bool, uint8_t> _CPP__emittedAnyOpcode(_Lua_Lex_Keys c) {
     if (oQ == 12) {
 		return {true, 2}; // _L_AND : Boolean
 	}
-    if (oQ == 15 || oQ == 21) {
+    if (oQ == 15) {
         return {true, 3};
     }
     return {false, 0};
@@ -914,6 +914,13 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
     bool opcode__NOT = false; // _L_NOT
     LuaType latestOpType = LuaUnknown;
     bool lastOperandIsLocal = false;
+	bool notOperand = false;
+	if (k->size() > 0) {
+		LuaLexFrame frame0 = k->at(0);
+		if (frame0.key == _L_NOT) {
+			notOperand = true;
+		}
+	}
     while (true) {
         try {
             PTR = &k->at(pos);
@@ -923,6 +930,13 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                 if (saveSpecificallyTo.first) {
                     // Or convert..
                     a->movq(saveSpecificallyTo.second, x86::Vec::make_v128(specialValue.second.id()));
+					if (notOperand) {
+						x86::Gp UT = a->new_gp64();
+						a->xor_(UT, UT);
+						a->test(saveSpecificallyTo.second, saveSpecificallyTo.second);
+						a->cmovnz(saveSpecificallyTo.second, UT);
+						a->cmovz(saveSpecificallyTo.second, x86::rsp);
+					}
                     return saveSpecificallyTo.second;
                 } else {
                     return specialValue.second;
@@ -931,10 +945,24 @@ asmjit::Operand CLUA_EvalExprNReturn(std::vector<LuaLexFrame> *k, lua_Scope *sco
                 if (saveSpecificallyTo.first && !dataContainer.is_none()) {
                     a->emit(x86::Inst::kIdMov, saveSpecificallyTo.second, dataContainer);
                     dataContainer = Operand();
-                    return toRet;
+					if (notOperand) {
+						x86::Gp UT = a->new_gp64();
+						a->xor_(UT, UT);
+						a->test(saveSpecificallyTo.second, saveSpecificallyTo.second);
+						a->cmovnz(saveSpecificallyTo.second, UT);
+						a->cmovz(saveSpecificallyTo.second, x86::rsp);
+					}
+                    return saveSpecificallyTo.second;
                 } else if (saveSpecificallyTo.first && saveSpecificallyTo.second != toRet) { // Concat may modify this value..
                     a->mov(saveSpecificallyTo.second, toRet);
                 }
+                if (notOperand) {
+					x86::Gp UT = a->new_gp64();
+					a->xor_(UT, UT);
+					a->test(toRet, toRet);
+					a->cmovnz(toRet, UT);
+					a->cmovz(toRet, x86::rsp); // Not a viable way but it is good.
+				}
                 return dataContainer.is_none() ? toRet : dataContainer;
             }
         }

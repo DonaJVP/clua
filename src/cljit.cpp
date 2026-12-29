@@ -1406,12 +1406,12 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                 break;
             }
             case l_b_o_c_ELS: {
-                Label startPoint = cc.new_label();
+                // Label startPoint = cc.new_label();
                 Label endPoint = cc.new_label();
-                cc.jmp(startPoint);
+                cc.jmp(endPoint);
                 cc.bind(scopeBlocks.back().second); // Bind the endPoint of the latest 'if' block
                 scopeBlocks.pop_back();
-                scopeBlocks.push_back({startPoint, endPoint});
+                scopeBlocks.push_back({Label(), endPoint});
                 break;
             }
             case l_b_o_c_SCE: {
@@ -1427,7 +1427,6 @@ void *luaBundleFunction(std::vector<lua_biOpCode> *opcodes, lua_Scope *scope, bo
                         x86::Gp mainGp = closures.back().mainReg;
                         int64_t imm_STEP = closures.back().step_;
                         int64_t imm_REAC = closures.back().toCmp_;
-                        
                         // If using reachedPoint higher than imm32 value, then use a new register..
                         Operand secEmitOp;
                         if (static_cast<uint64_t>(imm_REAC) <= UINT32_MAX && imm_REAC != 0) {

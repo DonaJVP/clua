@@ -76,8 +76,8 @@ namespace CLUA {
     inline bool isVdouble(VALUE k) { return ((k & CLUA_NANMASK) != CLUA_NANMASK); }
     // Script
     namespace world {
-        lua_Table *m_general = nullptr;
+        static lua_Table *m_general = nullptr;
     }
     // Misc
-    uint32_t seed = 0;
+    static uint32_t seed = 0;
 }

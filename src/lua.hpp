@@ -129,12 +129,14 @@ enum lua_ErrSignals:uint64_t {
 	_lua_es_UnknownDataIdx = 6,
 	_lua_es_FutureCrashAtRuntime = 13,
 };
+using errHandlerCallback = void(*)();
 struct lua_ErrHandler {
 	lua_ErrHandler() = default;
-	std::string reason;
 	bool fatal = false;
 	bool err = false;
 	bool nomutex = false;
+	errHandlerCallback cblk;
+	std::string reason;
 	std::mutex mtx;
 };
 class LuaErrorHandler {

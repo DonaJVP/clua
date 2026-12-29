@@ -1,5 +1,5 @@
 # CLua
-![Clua logo](/docs/clua.png "CLua")
+![Clua logo](/docs/clua.png "CLua")<br>
 A little library and program which compiles lua code a direct machine code.
 Made specifically for functions. This can export lua functions to executable CPP/C functions.
 To: <code>casted_lua_func(RDI(uint64_t), RSI(uint64_t), uint64_t*);</code>
@@ -33,7 +33,7 @@ local exampletable = {
   theHey = "Heyy!"
 }
 print(exampletable[integer 1]); -- Hey!
-print(exampletable[string "theHey"]); -- Heyy!
+print(exampletable[stringT "theHey"]); -- Heyy!
 ```
 ## Setup
 Download this repository and unpack where do you want to use it..

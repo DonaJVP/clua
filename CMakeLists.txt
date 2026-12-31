@@ -7,8 +7,12 @@ set(COMMON_CFLAGS)
 set(COMMON_LDFLAGS)
 set(LIBS)
 
-option(BUILD_CLUA_EXE	"Build CLua executable" ON)
-option(BUILD_CLUA_LIB	"Build CLua library" OFF)
+option(BUILD_CLUA_EXE	"Build CLua executable" TRUE)
+option(BUILD_CLUA_LIB	"Build CLua library" FALSE)
+
+if (BUILD_CLUA_LIB)
+	set(BUILD_CLUA_EXE FALSE)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	set(COMMON_LDFLAGS "${COMMON_LDFLAGS} -Wl,-E -lm")
